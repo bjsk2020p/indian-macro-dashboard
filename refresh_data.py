@@ -12,13 +12,25 @@ Sources (all official or reference providers, no API keys, no CORS proxies):
   MoSPI     CPI all-India Combined General index, base 2024 and base 2012 (eSankhyiki API)
             Quarterly GDP levels, base 2022-23 and base 2011-12          (eSankhyiki API)
   RBI       Current policy rates block on www.rbi.org.in (HTML, validated)
+            MPC decisions: dated resolutions listed on the Monetary Policy Statements page
   ECB       Daily reference rates via Frankfurter (USD base)
   World Bank Annual CPI inflation and GDP growth for India (cross-check only)
+  US release metadata (announcement dates, linked to the FRED series above):
+    DOL     www.dol.gov/newsroom/economicdata posts each BLS release as <kind>_<MMDDYYYY>.pdf;
+            the date is the BLS release date and the PDF title names the reference month
+            (CPI, Employment Situation). bls.gov itself answers 403 to automated clients.
+    BEA     Release schedule (Personal Income and Outlays = Core PCE): past and scheduled dates.
+  As-released actuals: when a release is the latest for its indicator and the FRED series'
+  newest month is that release's month, the value is recorded on the release row and never
+  changed afterwards (later revisions update the series and charts, not the recorded release).
 
 Not automated, and why:
   - ForexFactory consensus calendar: answers 403 to non-browser clients and rate-limits;
     getting around that would mean disguising the client, so consensus stays manual.
-  - RBI policy-decision dates: the RBI page shows the current rate, not its effective date.
+  - BLS release calendar (upcoming CPI / payroll dates): bls.gov answers 403; dates of
+    releases that have happened come from the DOL copies, upcoming ones stay manual.
+  - RBI policy effective dates: neither the current-rates block nor the MPC resolutions state
+    one. The page treats a quarter-end level as verified only when it is confirmed.
 
 Rules:
   - Every series is validated (dates, ordering, duplicates, units, numbers).
@@ -79,14 +91,16 @@ class FetchError(Exception):
 
 
 # ─── HTTP ──────────────────────────────────────────────────────────────────────
-def http_get(url: str) -> str:
-    """GET with timeout and bounded retries. Retries network errors, 429 and 5xx only."""
+def http_get(url: str, binary: bool = False) -> str | bytes:
+    """GET with timeout and bounded retries. Retries network errors, 429 and 5xx only.
+    binary=True returns the raw bytes (used for release PDFs)."""
     last: FetchError | None = None
     for attempt in range(1, ATTEMPTS + 1):
         try:
             req = urllib.request.Request(url)
             with urllib.request.urlopen(req, timeout=TIMEOUT_S) as resp:
-                return resp.read().decode("utf-8-sig", errors="replace")
+                body = resp.read()
+                return body if binary else body.decode("utf-8-sig", errors="replace")
         except urllib.error.HTTPError as e:
             last = FetchError("http", f"HTTP {e.code}")
             if e.code != 429 and e.code < 500:
@@ -354,6 +368,278 @@ def rbi_fetcher():
     return fetch
 
 
+def _text(page: str) -> str:
+    return re.sub(r"\s+", " ", htmllib.unescape(re.sub(r"<[^>]+>", " ", re.sub(r"<(script|style)\b.*?</\1>", " ", page,
+                                                                              flags=re.S | re.I)))).strip()
+
+
+def _month_num(name: str) -> int:
+    if name not in MONTHS:
+        raise ValueError(f"unknown month name {name!r}")
+    return MONTHS[name]
+
+
+def _with_prev(fn):
+    """Mark a fetcher that also receives the previous entry (to skip documents already read)."""
+    fn.wants_prev = True
+    return fn
+
+
+# ─── RBI Monetary Policy Committee decisions (dated resolutions) ───────────────
+RBI_POLICY_URL = "https://www.rbi.org.in/Scripts/Annualpolicy.aspx"
+_RBI_LISTING_RE = re.compile(
+    r"<b>\s*([A-Z][a-z]{2}) (\d{1,2}), (\d{4})\s*</b>"                               # date header of a block
+    r"|Resolution of the Monetary Policy Committee \(MPC\)\s*([^<]+?)\s*<BR>.*?href=\"([^\"]+)\"", re.S | re.I)
+_RBI_DECISION_RE = re.compile(
+    r"(?:MPC|Committee)\s+(?:also\s+)?(?:voted|decided)\b[^.]*?\bto\s+(increase|raise|reduce|cut|keep)\s+the\s+policy\s+repo\s+"
+    r"rate(?:\s+under\s+the\s+liquidity\s+adjustment\s+facility\s+\(LAF\))?\s+"
+    r"(?:by\s+(\d{1,3})\s+(?:bps|basis\s+points)\s+to|unchanged\s+at)\s+(\d{1,2}\.\d{1,2})\s+per\s+cent", re.I)
+
+
+def parse_rbi_policy_listing(page: str) -> list[tuple[str, str]]:
+    """[(announcement date, resolution URL)] from the Monetary Policy Statements page, oldest first.
+
+    The meeting dates in each title ('December 2 to 4, 2026') must end on the block's date."""
+    out, cur = {}, None
+    for mon, day, year, meeting, href in _RBI_LISTING_RE.findall(page):
+        if mon:
+            cur = dt.date(int(year), list(calendar.month_abbr).index(mon), int(day))
+            continue
+        if cur is None:
+            raise ValueError("MPC resolution listed before any date header")
+        m = re.fullmatch(r"(?:([A-Z][a-z]+)\s+)?\d{1,2}(?:,\s*\d{4})?\s+(?:to|and|-)\s+(?:([A-Z][a-z]+)\s+)?(\d{1,2}),\s*(\d{4})",
+                         meeting.strip())
+        if not m:
+            raise ValueError(f"unrecognised MPC meeting dates {meeting.strip()!r}")
+        end = dt.date(int(m.group(4)), _month_num(m.group(2) or m.group(1)), int(m.group(3)))
+        if end != cur:
+            raise ValueError(f"MPC meeting {meeting.strip()!r} does not end on its listing date {cur}")
+        if not re.match(r"https://(www\.)?rbi\.org\.in/scripts/BS_PressReleaseDisplay\.aspx\?prid=\d+$", href, re.I):
+            raise ValueError(f"unexpected resolution link {href!r}")
+        out[cur.isoformat()] = href
+    if not out:
+        raise ValueError("no MPC resolutions found on the RBI Monetary Policy Statements page")
+    return sorted(out.items())
+
+
+def parse_rbi_resolution(page: str) -> dict:
+    """The policy decision in an MPC resolution: repo, SDF, MSF levels and the change in bps."""
+    text = _text(page)
+    if "Resolution of the Monetary Policy Committee" not in text:
+        raise ValueError("not an MPC resolution page")
+    m = _RBI_DECISION_RE.search(text)
+    if not m:
+        raise ValueError("policy repo rate decision not found in the MPC resolution")
+    verb, bps, level = m.group(1).lower(), m.group(2), float(m.group(3))
+    change = 0 if verb == "keep" else int(bps) * (1 if verb in ("increase", "raise") else -1)
+    if (verb == "keep") != (bps is None):
+        raise ValueError("decision wording and change amount disagree")
+    tail = text[m.end():m.end() + 500]
+    sdf = re.search(r"standing deposit facility \(SDF\) rate[^.]*?(?:at|to)\s+(\d{1,2}\.\d{1,2}) per cent", tail, re.I)
+    msf = re.search(r"marginal standing facility \(MSF\) rate[^.]*?(?:at|to)\s+(\d{1,2}\.\d{1,2}) per cent", tail, re.I)
+    if not sdf or not msf:
+        raise ValueError("SDF / MSF levels not found after the repo decision")
+    out = {"repo": level, "sdf": float(sdf.group(1)), "msf": float(msf.group(1)), "change_bps": change,
+           "immediate": 1 if re.search(r"with immediate effect", text[m.start():m.end() + 300], re.I) else 0}
+    if not 0 < level < 20 or not out["sdf"] < level < out["msf"]:
+        raise ValueError(f"policy corridor inconsistent: SDF {out['sdf']} / repo {level} / MSF {out['msf']}")
+    return out
+
+
+def rbi_mpc_fetcher():
+    @_with_prev
+    def fetch(getter, today: dt.date, prev: dict | None = None) -> dict:
+        known = {r[0]: r for r in (prev or {}).get("observations") or []}
+        rows = []
+        for date, href in parse_rbi_policy_listing(getter(RBI_POLICY_URL)):
+            if date in known:                       # resolutions do not change once published
+                rows.append(list(known[date]))
+                continue
+            d = parse_rbi_resolution(getter(href))
+            rows.append([date, d["repo"], d["sdf"], d["msf"], d["change_bps"], d["immediate"]])
+        for a, b in zip(rows, rows[1:]):            # consecutive listed decisions must chain
+            if abs(round(b[1] - b[4] / 100, 2) - a[1]) > 1e-9:
+                raise ValueError(f"MPC decision of {b[0]} starts from {b[1] - b[4] / 100:.2f}%, "
+                                 f"but the previous listed decision ({a[0]}) set {a[1]:.2f}%: a decision is missing")
+        return {"observations": rows, "missing_skipped": 0, "request_url": RBI_POLICY_URL, "history": True}
+    return fetch
+
+
+# ─── US release dates: BLS releases as posted by the Department of Labor ───────
+DOL_URL = "https://www.dol.gov/newsroom/economicdata"
+DOL_TITLES = {"cpi": "Consumer Price Index", "empsit": "The Employment Situation"}
+
+
+def parse_dol_links(page: str) -> dict[str, tuple[str, str]]:
+    """{kind: (release date ISO, absolute PDF URL)} for the current CPI / Employment Situation copies."""
+    out = {}
+    for path, kind, mm, dd, yyyy in re.findall(r'href="(/newsroom/economicdata/(cpi|empsit)_(\d{2})(\d{2})(\d{4})\.pdf)"', page):
+        date = dt.date(int(yyyy), int(mm), int(dd)).isoformat()   # raises on impossible dates
+        if kind not in out or date > out[kind][0]:
+            out[kind] = (date, "https://www.dol.gov" + path)
+    return out
+
+
+def _pdf_string(raw: bytes) -> str:
+    if raw.startswith(b"<"):                                      # hex string, often UTF-16BE with BOM
+        data = bytes.fromhex(raw[1:-1].decode("ascii", "replace").replace(" ", ""))
+        return data[2:].decode("utf-16-be", "replace") if data[:2] == b"\xfe\xff" else data.decode("latin-1")
+    body = raw[1:-1]
+    body = re.sub(rb"\\([nrtbf()\\])", lambda m: {b"n": b"\n", b"r": b"\r", b"t": b"\t", b"b": b"\b", b"f": b"\f"}
+                  .get(m.group(1), m.group(1)), body)
+    body = re.sub(rb"\\([0-7]{1,3})", lambda m: bytes([int(m.group(1), 8) & 0xFF]), body)
+    return body[2:].decode("utf-16-be", "replace") if body[:2] == b"\xfe\xff" else body.decode("latin-1")
+
+
+def pdf_titles(data: bytes) -> list[str]:
+    """Document titles in a PDF: /Title entries (also inside compressed object streams) and XMP dc:title."""
+    import zlib
+    if not data.startswith(b"%PDF"):
+        raise ValueError("release document is not a PDF")
+    blobs = [data]
+    for s in re.findall(rb"stream\r?\n(.*?)\r?\nendstream", data, re.S):
+        try:
+            blobs.append(zlib.decompress(s))
+        except zlib.error:
+            pass
+    titles = []
+    for b in blobs:
+        titles += [_pdf_string(t) for t in re.findall(rb"/Title\s*(\((?:\\.|[^\\)])*\)|<[0-9A-Fa-f\s]+>)", b)]
+        for block in re.findall(rb"<dc:title>(.*?)</dc:title>", b, re.S):
+            titles += [x.decode("utf-8", "replace") for x in re.findall(rb"<rdf:li[^>/]*>(.*?)</rdf:li>", block, re.S)]
+    return [htmllib.unescape(t).strip() for t in titles if t.strip()]
+
+
+def release_ref_month(titles: list[str], prefix: str, release_date: str) -> int:
+    """YYYYMM named by '<prefix> - <Month> <Year>'; must end before the release and within 120 days of it."""
+    refs = set()
+    for t in titles:
+        m = re.fullmatch(re.escape(prefix) + r"\s*[-–—:]\s*([A-Z][a-z]+)\s+(\d{4})", t)
+        if m:
+            refs.add((int(m.group(2)), _month_num(m.group(1))))
+    if len(refs) != 1:
+        raise ValueError(f"release title naming one '{prefix}' month not found (titles: {titles[:4]})")
+    y, mo = refs.pop()
+    month_end = dt.date(y, mo, calendar.monthrange(y, mo)[1])
+    rel = dt.date.fromisoformat(release_date)
+    if not month_end < rel <= month_end + dt.timedelta(days=120):
+        raise ValueError(f"{prefix} for {y}-{mo:02d} cannot have been released on {release_date}")
+    return y * 100 + mo
+
+
+def dol_release_fetcher(kind: str):
+    @_with_prev
+    def fetch(getter, today: dt.date, prev: dict | None = None) -> dict:
+        links = parse_dol_links(getter(DOL_URL))
+        if kind not in links:
+            raise ValueError(f"no current {DOL_TITLES[kind]} release linked on the DOL economic data page")
+        date, url = links[kind]
+        if date > today.isoformat():
+            raise ValueError(f"DOL release date {date} is in the future")
+        known = {r[0]: r for r in (prev or {}).get("observations") or []}
+        if date in known:
+            row = list(known[date])                 # already read: no need to download the PDF again
+        else:
+            ref = release_ref_month(pdf_titles(getter(url, binary=True)), DOL_TITLES[kind], date)
+            row = [date, ref, None]
+        return {"observations": [row], "missing_skipped": 0, "request_url": DOL_URL, "history": True,
+                "meta": {"document": url}}
+    return fetch
+
+
+# ─── US release dates: BEA schedule (Personal Income and Outlays = Core PCE) ───
+BEA_URL = "https://www.bea.gov/news/schedule/full"
+_BEA_ROW_RE = re.compile(r"<tr\b[^>]*>(.*?)</tr>", re.S)
+_BEA_PIO_RE = re.compile(r"Personal Income and Outlays,\s*(?:([A-Z][a-z]+)(?:\s+(\d{4}))?\s+and\s+)?([A-Z][a-z]+)\s+(\d{4})")
+
+
+def parse_bea_pio(page: str) -> list[list]:
+    """[[release date, ref YYYYMM (latest month covered), released 0/1, None], ...] for the schedule year."""
+    year = re.search(r"<th[^>]*>\s*Year (\d{4})\s*</th>", page)
+    if not year:
+        raise ValueError("BEA schedule year header not found")
+    year = int(year.group(1))
+    rows = {}
+    for tr in _BEA_ROW_RE.findall(page):
+        title = _text(tr)
+        m = _BEA_PIO_RE.search(title)
+        if not m:
+            continue
+        d = re.search(r'class="release-date">\s*([A-Z][a-z]+)\s+(\d{1,2})\s*<', tr)
+        if not d:
+            raise ValueError(f"BEA row without a release date: {title[:80]!r}")
+        rel = dt.date(year, _month_num(d.group(1)), int(d.group(2)))
+        ry, rm = int(m.group(4)), _month_num(m.group(3))
+        month_end = dt.date(ry, rm, calendar.monthrange(ry, rm)[1])
+        if not month_end < rel <= month_end + dt.timedelta(days=120):
+            raise ValueError(f"Personal Income and Outlays for {ry}-{rm:02d} cannot be released on {rel}")
+        released = 1 if re.search(r'<a\b[^>]*href="/news/\d{4}/[^"]+"[^>]*>\s*View\s*</a>', tr) else 0
+        if rel.isoformat() in rows:
+            raise ValueError(f"two Personal Income and Outlays releases on {rel}")
+        rows[rel.isoformat()] = [rel.isoformat(), ry * 100 + rm, released, None]
+    if not rows:
+        raise ValueError("no Personal Income and Outlays releases in the BEA schedule")
+    out = [rows[k] for k in sorted(rows)]
+    for a, b in zip(out, out[1:]):
+        if b[1] <= a[1]:
+            raise ValueError("BEA reference months are not increasing with release dates")
+    return out
+
+
+def bea_pce_fetcher():
+    def fetch(getter, today: dt.date) -> dict:
+        rows = parse_bea_pio(getter(BEA_URL))
+        for r in rows:
+            if r[2] and r[0] > today.isoformat():
+                raise ValueError(f"BEA marks a release on {r[0]} as published before its date")
+        # a previously scheduled date that no longer appears was moved or the schedule year rolled:
+        # keep it only if it had been published; drop unconfirmed upcoming rows
+        return {"observations": rows, "missing_skipped": 0, "request_url": BEA_URL, "history": True,
+                "keep_prev": lambda r: r[2] == 1}
+    return fetch
+
+
+# ─── As-released actuals (linking release dates to the FRED series) ────────────
+# release log -> (series, measure). yoy1 = YoY % to one decimal; diff = monthly change, thousands.
+RELEASE_LINKS = {"DOL:CPI_RELEASE": ("FRED:CPIAUCNS", "yoy1"),
+                 "DOL:EMPSIT_RELEASE": ("FRED:PAYEMS", "diff"),
+                 "BEA:PCE_RELEASES": ("FRED:PCEPILFE", "yoy1")}
+
+
+def _as_released(obs: list[list], ref: int, measure: str) -> float | None:
+    vals = {r[0][:7]: r[1] for r in obs}
+    y, m = divmod(ref, 100)
+    cur = vals.get(f"{y}-{m:02d}")
+    base = vals.get(f"{y - 1}-{m:02d}") if measure == "yoy1" else vals.get(f"{y - (m == 1)}-{(m - 2) % 12 + 1:02d}")
+    if cur is None or base is None or (measure == "yoy1" and base == 0):
+        return None
+    return round((cur / base - 1) * 100, 1) if measure == "yoy1" else float(round(cur - base))
+
+
+def attach_release_actuals(sources: dict) -> None:
+    """Record each indicator's actual on its latest release row, once, while it is as released.
+
+    The series' newest month must be the release's reference month: a later release (which
+    revises earlier months) moves the newest month on, so the recorded value is never revised."""
+    for log_id, (sid, measure) in RELEASE_LINKS.items():
+        log, ser = sources.get(log_id), sources.get(sid)
+        if not log or not ser or not log.get("observations") or not ser.get("observations"):
+            continue
+        fields = log["fields"]
+        ai, ri, rel = fields.index("actual"), fields.index("ref_month"), fields.index("released") if "released" in fields else None
+        published = [r for r in log["observations"] if rel is None or r[rel] == 1]
+        if not published or published[-1][ai] is not None:
+            continue
+        row = published[-1]
+        y, m = divmod(row[ri], 100)
+        if ser["observations"][-1][0][:7] != f"{y}-{m:02d}":
+            continue
+        value = _as_released(ser["observations"], row[ri], measure)
+        if value is not None:
+            log["observations"] = [list(r) for r in log["observations"]]
+            log["observations"][log["observations"].index(row)][ai] = value
+
+
 # ─── ECB reference rates (Frankfurter) ─────────────────────────────────────────
 FX_SYMBOLS = ["INR", "EUR", "JPY", "GBP", "CAD", "SEK", "CHF"]
 FX_URL = "https://api.frankfurter.dev/v1/{start}..?base=USD&symbols=" + ",".join(FX_SYMBOLS)
@@ -485,6 +771,33 @@ SOURCES = {
                              source_url="https://www.rbi.org.in/",
                              transform="Date = day the page was read, not the decision's effective date",
                              fetch=rbi_fetcher(), recheck_minutes=60, max_check_age_days=3),
+    "RBI:MPC_DECISIONS": _src(provider="Reserve Bank of India", title="Monetary Policy Committee decisions (dated resolutions)",
+                              units="Percent; change in basis points", frequency="Event (about every two months)",
+                              fields=["date", "repo", "sdf", "msf", "change_bps", "immediate_effect"],
+                              source_url=RBI_POLICY_URL,
+                              transform="Date = announcement (last meeting day). Resolutions state no effective date: "
+                                        "a quarter-end level counts only when a later reading or decision confirms it",
+                              fetch=rbi_mpc_fetcher(), recheck_minutes=180, max_obs_age_days=75),
+    "DOL:CPI_RELEASE": _src(provider="BLS release via U.S. Department of Labor", title="US CPI release (date and reference month)",
+                            units="Release date; reference month YYYYMM; CPI-U YoY % as released",
+                            frequency="Event (monthly)", fields=["date", "ref_month", "actual"], source_url=DOL_URL,
+                            transform="Reference month from the release PDF title; actual = CPIAUCNS YoY (1 dp) "
+                                      "recorded once, while that month is the newest published",
+                            fetch=dol_release_fetcher("cpi"), recheck_minutes=180, max_obs_age_days=45),
+    "DOL:EMPSIT_RELEASE": _src(provider="BLS release via U.S. Department of Labor",
+                               title="US Employment Situation release (date and reference month)",
+                               units="Release date; reference month YYYYMM; payroll change, thousands, as released",
+                               frequency="Event (monthly)", fields=["date", "ref_month", "actual"], source_url=DOL_URL,
+                               transform="Reference month from the release PDF title; actual = PAYEMS monthly change "
+                                         "recorded once, while that month is the newest published",
+                               fetch=dol_release_fetcher("empsit"), recheck_minutes=180, max_obs_age_days=45),
+    "BEA:PCE_RELEASES": _src(provider="U.S. Bureau of Economic Analysis", title="Personal Income and Outlays release schedule (Core PCE)",
+                             units="Release date; reference month YYYYMM; Core PCE YoY % as released",
+                             frequency="Event (monthly; schedule for the year)",
+                             fields=["date", "ref_month", "released", "actual"], source_url=BEA_URL,
+                             transform="released = 1 once BEA links the release; actual = PCEPILFE YoY (1 dp) "
+                                       "recorded once, while that month is the newest published",
+                             fetch=bea_pce_fetcher(), recheck_minutes=360, max_check_age_days=3),
     "ECB:FX": _src(provider="ECB reference rates via Frankfurter", title="USD reference rates: INR, EUR, JPY, GBP, CAD, SEK, CHF",
                    units="Currency units per USD", frequency="Daily (TARGET business days, ≈16:00 CET)",
                    fields=["date"] + FX_SYMBOLS,
@@ -629,6 +942,17 @@ def compare_observations(old: list, new: list) -> tuple[int, int]:
     return new_dates, revised
 
 
+def merge_history(old: list | None, new: list, keep_prev=None) -> list[list]:
+    """Event logs (decisions, releases): rows no longer on the provider's page are kept
+    (if keep_prev allows); for a date present in both, the new row wins field by field,
+    except that a value already recorded is never replaced by a missing one."""
+    by_date = {r[0]: list(r) for r in old or [] if keep_prev is None or keep_prev(r)}
+    for r in new:
+        o = by_date.get(r[0])
+        by_date[r[0]] = [r[0]] + [o[i] if (o and v is None and i < len(o)) else v for i, v in enumerate(r[1:], 1)]
+    return [by_date[d] for d in sorted(by_date)]
+
+
 def refresh_source(sid: str, spec: dict, prev: dict | None, now: dt.datetime, getter=http_get) -> tuple[dict, dict]:
     """Fetch one source. Returns (entry, run_result). Failure keeps previous data."""
     now_iso = now.isoformat().replace("+00:00", "Z")
@@ -636,7 +960,11 @@ def refresh_source(sid: str, spec: dict, prev: dict | None, now: dt.datetime, ge
     prev = prev or {}
     base = {**public, "id": sid, "last_attempt_at": now_iso}
     try:
-        got = spec["fetch"](getter, now.date())
+        fetch = spec["fetch"]
+        got = fetch(getter, now.date(), prev=prev) if getattr(fetch, "wants_prev", False) else fetch(getter, now.date())
+        if got.get("history"):
+            got["observations"] = merge_history(prev.get("observations"), got["observations"], got.get("keep_prev"))
+            check_series(got["observations"], min_obs=1)
     except FetchError as e:
         error = {"kind": e.kind, "detail": str(e)}
     except ValueError as e:
@@ -682,6 +1010,7 @@ def _save_late_result(sid: str, fut: cf.Future, path: str) -> None:
         latest, _ = read_snapshot(path)
         merged = {k: v for k, v in latest.items() if k in SOURCES}
         merged[sid] = entry
+        attach_release_actuals(merged)
         write_snapshot(merged, entry.get("last_attempt_at") or "", path)
 
 
@@ -738,6 +1067,7 @@ def refresh(force: bool = False, only: list[str] | None = None, getter=http_get,
             problems += [p for p in more if p not in problems]
             merged = {sid: e for sid, e in {**current, **latest}.items() if sid in SOURCES}
             merged.update(updated)
+            attach_release_actuals(merged)
             write_snapshot(merged, now_iso, path)
             current = merged
             # registered after our write, so a late result can never be overwritten by it

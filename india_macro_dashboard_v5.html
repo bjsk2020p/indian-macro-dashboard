@@ -69,6 +69,10 @@
   }
 
   .header-left { display: flex; flex-direction: column; gap: 4px; }
+  .score-link { align-self: flex-start; color: #e2e8f0; font-size: 12px; text-underline-offset: 3px; }
+  .score-link:focus-visible { outline: 2px solid #fdba74; outline-offset: 3px; }
+  #usScores { scroll-margin-top: calc(var(--header-height, 12rem) + 12px); }
+  #usScores:focus-visible, .quarter-values :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
   .header-eyebrow {
     font-family: 'JetBrains Mono', monospace;
@@ -294,9 +298,19 @@
 
   .chart-container {
     position: relative;
+    min-width: 0;
     height: 420px;
   }
   .chart-container.short { height: 380px; }
+  .main canvas { max-width: 100%; }
+  .rupee-brent { margin-top: 6px; font-size: 13px; font-weight: 600; color: var(--text-primary); }
+  .quarter-values { margin-top: 14px; border-top: 1px solid var(--border); color: var(--text-primary); }
+  .quarter-values summary { width: fit-content; padding: 10px 2px; cursor: pointer; font-size: 13px; font-weight: 600; }
+  .quarter-table-wrap { max-width: 100%; overflow-x: auto; }
+  .quarter-values table { width: 100%; min-width: 27rem; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+  .quarter-values caption { padding: 4px 0 8px; text-align: left; color: var(--text-secondary); }
+  .quarter-values th, .quarter-values td { padding: 7px 10px; border-bottom: 1px solid var(--border); text-align: right; }
+  .quarter-values th:first-child { text-align: left; }
 
   /* LOADING OVERLAY */
   .loading-overlay {
@@ -415,6 +429,16 @@
   .mode-notice.info { background: #eff6ff; color: #1e3a8a; border-color: #93c5fd; }
   .mode-notice code { background: rgba(0,0,0,0.06); padding: 1px 5px; border-radius: 4px; }
   .chart-unavailable { padding: 18px; font-size: 12.5px; color: #7c2d12; background: #fff7ed; border-radius: 8px; }
+  /* what the last refresh changed (new period / revision / no change / failed) */
+  .refresh-summary { margin: 0 0 18px; padding: 10px 14px; border-radius: 10px; font-size: 12.5px; line-height: 1.5;
+                     background: #f8fafc; color: #1f2937; border: 1px solid #cbd5e1; }
+  .refresh-summary strong { color: #111827; }
+  .chg { display: inline-block; padding: 1px 6px; border-radius: 6px; font-weight: 700; white-space: nowrap; }
+  .chg-new { background: #d1fae5; color: #065f46; }
+  .chg-rev { background: #dbeafe; color: #1e3a8a; }
+  .chg-none { background: #f3f4f6; color: #374151; }
+  .chg-fail { background: #fee2e2; color: #991b1b; }
+  .chg-wait { background: #fef3c7; color: #78350f; }
   /* Source & refresh status */
   .status-panel { margin-top: 16px; padding-top: 10px; border-top: 1px solid #e5e7eb; }
   .status-panel > summary { cursor: pointer; color: #111827; font-size: 13px; font-weight: 700; padding: 6px 0; }
@@ -598,6 +622,8 @@
     .header { position: static; padding: 12px 12px 14px; gap: 10px; }
     .header-eyebrow { font-size: 9px; letter-spacing: 0.1em; }
     .header-title { font-size: 14px; }
+    .score-link, .quarter-values summary { min-height: 44px; align-content: center; }
+    #usScores { scroll-margin-top: 12px; }
     .header-right { width: 100%; gap: 8px 10px; }
     .timestamp { color: #cbd5e1; flex: 1 1 100%; }
     .refresh-btn { min-height: 44px; padding: 10px 16px; margin-left: auto; }
@@ -645,7 +671,8 @@
 <header class="header">
   <div class="header-left">
     <span class="header-eyebrow">RBI · MOSPI · World Bank · ECB Reference Rates</span>
-    <h1 class="header-title">India + US Macro Dashboard &nbsp;/&nbsp; Repo · CPI · GDP · USD/INR · Brent + US Spillover &nbsp;(Q1 2021 – <span id="axisEnd">Q1 2026</span>)</h1>
+    <h1 class="header-title">India + US Macro Dashboard &nbsp;/&nbsp; Repo · CPI · GDP · USD/INR · Brent + US Spillover</h1>
+    <a class="score-link" href="#usScores">Jump to 1–3 month asset scores</a>
   </div>
   <div class="header-right">
     <span class="timestamp" id="timestamp">–</span>
@@ -665,6 +692,8 @@
 
   <!-- Run-mode notice: filled immediately for file://, later for server/refresh problems -->
   <div class="mode-notice" id="modeNotice" role="status" hidden></div>
+  <!-- After each refresh: which periods were added or revised, and which sources failed -->
+  <div class="refresh-summary" id="refreshSummary" role="status" aria-live="polite" hidden></div>
   <script>
     if (location.protocol === 'file:') {
       const n = document.getElementById('modeNotice');
@@ -758,7 +787,7 @@
     <div class="chart-header">
       <div>
         <div class="chart-title">Monetary &amp; Domestic Indicators · India</div>
-        <div class="chart-subtitle">Quarterly · All values in % · Hover any point for exact readings</div>
+        <div class="chart-subtitle">Q1 2021 – <span id="axisEnd">Q1 2026</span> · Quarterly · All values in %</div>
       </div>
       <div class="axis-labels">
         <div class="axis-label"><div class="axis-dot" style="background:#1e40af"></div>Repo Rate (Left)</div>
@@ -768,8 +797,18 @@
     </div>
     <div class="chart-container">
       <div class="loading-overlay" id="loadingOverlay1"><div class="spinner"></div></div>
-      <canvas id="macroChart"></canvas>
+      <canvas id="macroChart" role="img" aria-label="Quarterly RBI repo rate, CPI inflation and real GDP growth. Exact readings follow in the quarterly values table."></canvas>
     </div>
+    <details class="quarter-values">
+      <summary>View quarterly values</summary>
+      <div class="quarter-table-wrap" role="region" aria-label="Quarterly India readings" tabindex="0">
+        <table>
+          <caption>Calendar quarters, newest first</caption>
+          <thead><tr><th scope="col">Quarter</th><th scope="col">Repo at quarter-end (%)</th><th scope="col">CPI, average YoY (%)</th><th scope="col">Real GDP YoY (%)</th></tr></thead>
+          <tbody id="quarterRows"></tbody>
+        </table>
+      </div>
+    </details>
   </div>
 
   <!-- CHART 2: EXTERNAL SECTOR · MONTHLY -->
@@ -777,7 +816,8 @@
     <div class="chart-header">
       <div>
         <div class="chart-title">External Sector · USD/INR &amp; Brent Crude <span class="ext-tag" id="extMonTag">BASELINE</span></div>
-        <div class="chart-subtitle">Monthly · INR = month-end ECB reference rate · Brent = monthly average $/bbl · from Jan 2021</div>
+        <div class="rupee-brent" title="Monthly average Brent in USD per barrel × the mean daily ECB USD/INR rate for the same month.">Brent in rupees · estimated monthly change <span id="rupeeBrentValue">Unavailable</span></div>
+        <div class="chart-subtitle">Monthly from Jan 2021 · USD/INR on the last available ECB reference day · Brent monthly average in $/bbl</div>
       </div>
       <div class="axis-labels">
         <div class="axis-label"><div class="axis-dot" style="background:#7c3aed"></div>USD/INR (Left)</div>
@@ -821,7 +861,7 @@
     </div>
 
     <!-- MACRO IMPACT SCORES -->
-    <div class="us-scores" id="usScores">
+    <div class="us-scores" id="usScores" role="region" aria-label="1–3 month asset scores" tabindex="-1">
       <div class="us-score-card" id="usScoreGold"></div>
       <div class="us-score-card" id="usScoreSilver"></div>
       <div class="us-score-card" id="usScoreEq"></div>
@@ -962,6 +1002,7 @@
         <span><span class="sw" style="background:#16a34a"></span>Dovish (actual &lt; fcst)</span>
         <span><span class="sw" style="background:#9b958f"></span>In line</span>
         <span><span class="sw" style="border:1.5px dashed #6b6460;background:transparent"></span>Upcoming · consensus</span>
+        <span><span class="sw" style="background:#cbd5e1;border:1.5px solid #475569"></span>Official actual · no consensus</span>
         <span><span style="display:inline-block;width:14px;border-top:2px solid #6b6460;vertical-align:3px;margin-right:5px"></span>Forecast tick</span>
       </div>
 
@@ -1059,6 +1100,7 @@
             <h4>Brent crude</h4>
             <dl>
               <dt>What it is</dt><dd>The card shows the monthly average of daily Europe Brent spot prices in US dollars per barrel. A quarterly value averages three monthly observations, with a historical baseline where available.</dd>
+              <dt>Brent in rupees</dt><dd>The monthly chart compares estimated rupees per barrel across two consecutive completed months. Each estimate multiplies the monthly Brent price by the average daily ECB USD/INR rate for that month.</dd>
               <dt>Bullish signal</dt><dd>A falling monthly average can ease fuel costs for airlines and freight operators. Rising Brent can benefit oil producers.</dd>
               <dt>Bearish signal</dt><dd>A rising monthly average can squeeze fuel users’ margins and raise India’s oil import bill. Falling Brent can reduce producers’ revenue per barrel.</dd>
             </dl>
@@ -1203,15 +1245,14 @@
      CPI chart + card  ← MoSPI CPI base 2012 (to Dec 2025) and base 2024 (from Jan 2026)
      GDP chart + card  ← MoSPI NAS quarterly real GDP, base 2022-23 (2011-12 for older quarters)
      Repo card         ← RBI home page "Current Rates" (current level only, no effective date)
+     Repo chart        ← RBI MPC resolutions (RBI:MPC_DECISIONS, dated) from Apr 2026; see
+                         repoQuarterLevels() for when a quarter-end level counts as verified
      USD/INR, DXY      ← ECB reference rates (Frankfurter);  Brent ← FRED MCOILBRENTEU
      FALLBACK.cpi/gdp/usdinr/brent are now only the offline baseline when no saved data exists.
    STILL MANUAL:
-   1. FALLBACK.repo  → update after each RBI MPC (Feb/Apr/Jun/Aug/Oct/Dec).
-                       This is the quarter-end HISTORY for the chart; the card reads
-                       the current rate automatically. Append the level for each new
-                       quarter end once its MPC decision is verified.
-                       Last verified 10-Jun-2026: MPC of 05-Jun-2026 HELD at 5.25%,
-                       neutral stance (SDF 5.00 / MSF & Bank Rate 5.50).
+   1. FALLBACK.repo  → quarter-end levels BEFORE the first automated MPC decision (Apr 2026).
+                       Later quarters come from the dated decisions; no need to append here.
+                       Last verified 10-Jun-2026 (Q1 2026 = 5.25%).
    2. FALLBACK.cpi   → quarterly avg of MOSPI monthly YoY prints (released ~12th).
    3. FALLBACK.gdp   → NSO quarterly release (end Feb / May / Aug / Nov).
                        Q1-2026 value is a PRELIMINARY estimate.
@@ -1275,12 +1316,20 @@ let QUARTER_ENDS = [...BASE_QUARTER_ENDS];
 // Card states: 'latest' | 'cached' | 'snapshot' | 'stale' | 'baseline' | 'manual' | 'unavailable'
 let sourceStatus = { repo:'baseline', cpi:'baseline', gdp:'baseline', usdinr:'baseline', brent:'baseline' };
 let crossCheck   = { cpi:null, gdp:null };               // {year, wb, baseAvg, basis} — display only
-let pointSrc     = { cpi:[], gdp:[], usdinr:[], brent:[] };   // per-quarter provenance for tooltips
+let pointSrc     = { repo:[], cpi:[], gdp:[], usdinr:[], brent:[] };   // per-quarter provenance for tooltips
 let liveMeta     = { inrSpot:null, inrSpotDate:null, inrQuartersLive:0,
                      brentLatest:null, brentLatestLabel:null, brentQuartersLive:0 };
 
 // ─── CHART 1: REPO / CPI / GDP ────────────────────────────────────────────────
 let macroChart = null;
+
+function renderQuarterValues(data) {
+  const format = value => Number.isFinite(value) ? value.toFixed(2) : 'Unavailable';
+  const cell = (key, i) => `<td title="${escHtml(pointSrc[key][i] || '')}">${format(data[key][i])}</td>`;
+  const rows = QUARTERS.map((quarter, i) =>
+    `<tr><th scope="row">${quarter}</th>${cell('repo', i)}${cell('cpi', i)}${cell('gdp', i)}</tr>`);
+  document.getElementById('quarterRows').innerHTML = rows.reverse().join('');
+}
 
 function buildChart(data) {
   const ctx = document.getElementById('macroChart').getContext('2d');
@@ -1370,7 +1419,7 @@ function buildChart(data) {
               const icons = ['🏦','📈','🟢'];
               const icon = icons[ctx.datasetIndex] || '';
               const key = ['repo','cpi','gdp'][ctx.datasetIndex];
-              const src = key === 'repo' ? 'manual MPC log' : (pointSrc[key][ctx.dataIndex] || '');
+              const src = pointSrc[key][ctx.dataIndex] || '';
               return `  ${icon}  ${ctx.dataset.label.padEnd(22)}: ${ctx.parsed.y.toFixed(2)}%  ${src ? '· ' + src : ''}`;
             }
           }
@@ -1459,35 +1508,87 @@ const EXT_TT = {
   bodyFont:  { family: "'JetBrains Mono', monospace", size: 11 }
 };
 
+// Chart.js index tooltips read the same array position from both datasets.
+function alignMonthlySeries(inr, brent) {
+  const byMonth = points => new Map(points.map(p => [p.x.slice(0, 7) + '-01', p.y]));
+  const rates = byMonth(inr), prices = byMonth(brent);
+  const months = [...rates.keys(), ...prices.keys()].sort();
+  const aligned = { inr: [], brent: [] };
+  if (!months.length) return aligned;
+  const end = new Date(months[months.length - 1] + 'T00:00:00Z');
+  for (const cursor = new Date(months[0] + 'T00:00:00Z'); cursor <= end; cursor.setUTCMonth(cursor.getUTCMonth() + 1)) {
+    const x = cursor.toISOString().slice(0, 10);
+    aligned.inr.push({ x, y: rates.get(x) ?? null });
+    aligned.brent.push({ x, y: prices.get(x) ?? null });
+  }
+  return aligned;
+}
+
+function rupeeBrentChange(brent, dailyInr, today = isoToday()) {
+  const fx = new Map();
+  for (const { x, y } of dailyInr) {
+    const month = x.slice(0, 7) + '-01';
+    const stats = fx.get(month) || { sum: 0, count: 0 };
+    stats.sum += Number.isFinite(y) && y > 0 ? y : NaN;
+    stats.count++;
+    fx.set(month, stats);
+  }
+  const prices = new Map();
+  const currentMonth = today.slice(0, 7) + '-01';
+  // Brent observations are validated in date order. Use a closed month shared by both sources.
+  let month = null;
+  for (const { x, y } of brent) {
+    prices.set(x, y);
+    if (x < currentMonth && fx.has(x)) month = x;
+  }
+  if (!month) return null;
+  // A saved FX feed can stop before month-end. Require coverage through the last weekday
+  // or a later quote; if month-end is a market holiday the next quote confirms closure.
+  const monthEnd = new Date(Date.UTC(+month.slice(0, 4), +month.slice(5, 7), 0));
+  const weekday = monthEnd.getUTCDay();
+  if (weekday === 0 || weekday === 6) monthEnd.setUTCDate(monthEnd.getUTCDate() - (weekday === 0 ? 2 : 1));
+  if (dailyInr[dailyInr.length - 1].x < monthEnd.toISOString().slice(0, 10)) return null;
+  const previousMonth = addDays(month, -1).slice(0, 7) + '-01';
+  const cost = date => {
+    const stats = fx.get(date), price = prices.get(date);
+    return stats && Number.isFinite(price) ? price * (stats.sum / stats.count) : NaN;
+  };
+  const previous = cost(previousMonth), current = cost(month);
+  if (!Number.isFinite(previous) || previous === 0 || !Number.isFinite(current)) return null;
+  const percent = 100 * (current - previous) / previous;
+  return Number.isFinite(percent) ? { month, previousMonth, percent } : null;
+}
+
+function renderMonthlySummary() {
+  const inrLive = extData.liveINR, brLive = extData.liveBrent;
+  setStateTag(document.getElementById('extMonTag'), [inrLive ? sourceStatus.usdinr : 'baseline', brLive ? sourceStatus.brent : 'baseline']);
+  document.getElementById('extMonNote').textContent =
+    `INR: ${inrLive ? extData.monINR.length + ' monthly ECB readings (last available reference day) · ' + PROV[sourceStatus.usdinr].word : BASE_QUARTERS.length + ' verified quarter-end points · baseline (no interpolation)'} · ` +
+    `Brent: ${brLive ? extData.monBrent.length + ' monthly averages · FRED/EIA · ' + PROV[sourceStatus.brent].word : BASE_QUARTERS.length + ' verified quarterly averages · baseline'}`;
+  const change = inrLive && brLive
+    ? rupeeBrentChange(extData.monBrent, extData.dailyINR) : null;
+  document.getElementById('rupeeBrentValue').textContent = change
+    ? `${change.percent > 0 ? '+' : ''}${change.percent.toFixed(1)}% · ${fmtMonth(change.month)} vs ${fmtMonth(change.previousMonth)}`
+    : 'Unavailable';
+}
+
 function buildExternalMonthly() {
   if (typeof Chart === 'undefined') return;
   const ctx = document.getElementById('externalMonthlyChart').getContext('2d');
   if (externalMonthlyChart) externalMonthlyChart.destroy();
-  const tag = document.getElementById('extMonTag');
-  const inrOn = !!(extData.liveINR && extData.monINR), brOn = !!(extData.liveBrent && extData.monBrent);
-  setStateTag(tag, [inrOn ? sourceStatus.usdinr : 'baseline', brOn ? sourceStatus.brent : 'baseline']);
-
-  // INR: live month-end series if available, else verified quarterly points (no interpolation)
-  const inr = (extData.liveINR && extData.monINR && extData.monINR.length)
-    ? extData.monINR
-    : BASE_QUARTERS.map((q, i) => ({ x: qToDate(q), y: FALLBACK.usdinr[i] }));
-  const brent = (extData.liveBrent && extData.monBrent && extData.monBrent.length)
-    ? extData.monBrent
-    : BASE_QUARTERS.map((q, i) => ({ x: qToDate(q), y: FALLBACK.brent[i] }));
-
-  const inrLive = extData.liveINR && extData.monINR && extData.monINR.length;
-  const brLive  = extData.liveBrent && extData.monBrent && extData.monBrent.length;
-  document.getElementById('extMonNote').textContent =
-    `INR: ${inrLive ? extData.monINR.length + ' month-end ECB reference rates · ' + PROV[sourceStatus.usdinr].word : BASE_QUARTERS.length + ' verified quarter-end points · baseline (no interpolation)'} · ` +
-    `Brent: ${brLive ? extData.monBrent.length + ' monthly averages · FRED/EIA · ' + PROV[sourceStatus.brent].word : BASE_QUARTERS.length + ' verified quarterly averages · baseline'}`;
+  const inrLive = extData.liveINR, brLive = extData.liveBrent;
+  const baseline = values => BASE_QUARTER_ENDS.map((x, i) => ({ x, y: values[i] }));
+  const rates = inrLive ? extData.monINR : baseline(FALLBACK.usdinr);
+  const prices = brLive ? extData.monBrent : baseline(FALLBACK.brent);
+  const { inr, brent } = alignMonthlySeries(rates, prices);
 
   externalMonthlyChart = new Chart(ctx, {
     type: 'line',
     data: { datasets: [
-      { label: 'USD/INR (month-end)', data: inr, borderColor: '#7c3aed', backgroundColor: 'rgba(124,58,237,0.07)',
+      { label: inrLive ? 'USD/INR (last reference day)' : 'USD/INR (quarter-end)', data: inr, borderColor: '#7c3aed', backgroundColor: 'rgba(124,58,237,0.07)',
         borderWidth: 1.5, pointBackgroundColor: '#7c3aed', pointBorderColor: '#fff', pointBorderWidth: 1.5,
         pointRadius: inrLive ? 0 : 4, pointHoverRadius: 6, tension: 0.25, fill: false, yAxisID: 'yInr', order: 1 },
-      { label: 'Brent ($/bbl, monthly)', data: brent, borderColor: '#b45309', backgroundColor: 'rgba(180,83,9,0.07)',
+      { label: brLive ? 'Brent ($/bbl, monthly)' : 'Brent ($/bbl, quarterly avg)', data: brent, borderColor: '#b45309', backgroundColor: 'rgba(180,83,9,0.07)',
         borderWidth: 1.5, pointBackgroundColor: '#b45309', pointBorderColor: '#fff', pointBorderWidth: 1.5,
         pointRadius: brLive ? 0 : 4, pointHoverRadius: 6, tension: 0.25, fill: false, yAxisID: 'yBrent', order: 2 }
     ]},
@@ -1496,8 +1597,10 @@ function buildExternalMonthly() {
       plugins: {
         legend: { display: true, position: 'top', align: 'end', labels: { usePointStyle: true, pointStyle: 'circle', padding: 18, font: { family: "'JetBrains Mono', monospace", size: 11 }, color: '#4b5563' } },
         tooltip: { ...EXT_TT, callbacks: {
-          title: c => `📅  ${new Date(c[0].parsed.x).toLocaleDateString('en-IN', { month:'short', year:'numeric' })}`,
-          label: c => c.parsed.y == null ? null : c.datasetIndex === 0 ? `  💱  USD/INR   : ₹${c.parsed.y.toFixed(2)}` : `  🛢  Brent     : $${c.parsed.y.toFixed(1)}/bbl` } },
+          title: c => fmtMonth(c[0].raw.x),
+          label: c => c.datasetIndex === 0
+            ? `USD/INR${inrLive ? '' : ' (quarter-end)'}: ₹${c.parsed.y.toFixed(2)}`
+            : `Brent${brLive ? '' : ' (quarterly avg)'}: $${c.parsed.y.toFixed(2)}/bbl` } },
         annotation: { annotations: {
           ukraine: { type: 'line', scaleID: 'x', value: '2022-02-24', borderColor: 'rgba(180,83,9,0.45)', borderWidth: 1.5, borderDash: [5,4],
             label: { display: true, content: '▲ Ukraine Invasion', position: 'start', backgroundColor: 'rgba(180,83,9,0.12)', color: '#b45309', font: { family: "'JetBrains Mono', monospace", size: 9.5, weight: '500' }, padding: { x:6, y:3 }, borderRadius: 4 } },
@@ -1572,7 +1675,8 @@ function buildExternalChart() {
 // The local server refreshes it on every page open/reload and returns the new copy.
 // Every entry is re-validated here; a malformed entry is treated as absent.
 const RUN = { mode: 'unknown', ok: false, at: null, forced: false, results: {}, problems: [],
-              error: null, durationMs: null, fxDirect: null };
+              error: null, durationMs: null, fxDirect: null, fxDirectAt: null, fxDirectFailed: false,
+              changes: {}, refreshedAt: null };
 const _snapCache = new WeakMap();
 function snapEntry(id) {
   const root = window.MACRO_SNAPSHOT;
@@ -1729,6 +1833,45 @@ function extendAxis(lastStartIso) {   // extend the axis to the quarter starting
 }
 const padTo = (arr, n) => arr.concat(Array(Math.max(0, n - arr.length)).fill(null)).slice(0, n);
 
+// <repo-history-rule> — pure; tests/test_page_rules.py runs it in Node.
+// Quarter-end repo level from dated MPC decisions (rows of RBI:MPC_DECISIONS:
+// [announced, repo, sdf, msf, change_bps, immediate_effect]). The resolutions state no effective
+// date, so a quarter-end level is used only when it is certain:
+//   · the last decision before the quarter-end kept the rate unchanged (a hold is in force at once), or
+//   · it changed the rate and stated immediate effect, or an RBI 'Current Rates' reading
+//     ([date, repo, …]) taken between that decision and the quarter-end shows the new level.
+// A contradicting reading, a quarter-end more than REPO_MAX_GAP_DAYS after the last recorded
+// decision (one may be missing), or a quarter that has not ended gives null: never a guess.
+// Quarters before the first recorded decision keep the manually verified FALLBACK level.
+const REPO_MAX_GAP_DAYS = 80;
+function repoQuarterLevels(quarterEnds, decisions, readings, fallback, today) {
+  const levels = [], src = [], first = decisions.length ? decisions[0][0] : null;
+  const bps = c => `${c > 0 ? '+' : '−'}${Math.abs(c)} bps`;
+  quarterEnds.forEach((qe, i) => {
+    let v = null, s;
+    if (!first || qe < first) {
+      v = fallback[i] ?? null;
+      s = v == null ? 'unavailable: no verified MPC level' : 'manual MPC log (verified)';
+    } else if (qe >= today) {
+      s = 'quarter has not ended';
+    } else {
+      const [date, repo, , , change, immediate] = decisions.filter(r => r[0] <= qe).pop();
+      const gap = (Date.parse(qe) - Date.parse(date)) / 86400000;
+      const seen = readings.filter(r => r[0] >= date && r[0] <= qe).pop();
+      if (gap > REPO_MAX_GAP_DAYS) s = `unavailable: no MPC decision recorded in the ${REPO_MAX_GAP_DAYS} days before quarter-end`;
+      else if (seen && seen[1] !== repo) s = `unavailable: RBI reading of ${seen[0]} (${seen[1].toFixed(2)}%) disagrees with MPC ${date}`;
+      else if (change === 0) { v = repo; s = `MPC ${date}: held at ${repo.toFixed(2)}%`; }
+      else if (immediate === 1 || seen) {
+        v = repo;
+        s = `MPC ${date}: ${bps(change)} to ${repo.toFixed(2)}%` + (immediate === 1 ? ' (immediate effect)' : ` · confirmed by RBI reading ${seen[0]}`);
+      } else s = `unavailable: MPC ${date} changed the rate (${bps(change)}) with no stated effective date; no reading confirms it by quarter-end`;
+    }
+    levels.push(v); src.push(s);
+  });
+  return { levels, src };
+}
+// </repo-history-rule>
+
 // Builds the chart arrays from official data where available, baseline elsewhere.
 function assembleIndiaData() {
   const cpiM = monthlyCpiYoY(), gdpQ = quarterlyGdpYoY();
@@ -1744,8 +1887,10 @@ function assembleIndiaData() {
   if (gq.length && (!lastStart || gq[gq.length - 1] > lastStart)) lastStart = gq[gq.length - 1];
   extendAxis(lastStart);
   const n = QUARTERS.length;
-  const data = { repo: padTo(FALLBACK.repo, n), cpi: [], gdp: [], usdinr: padTo(FALLBACK.usdinr, n), brent: padTo(FALLBACK.brent, n) };
-  pointSrc = { cpi: [], gdp: [], usdinr: Array(n).fill('baseline'), brent: Array(n).fill('baseline') };
+  const mpc = snapEntry('RBI:MPC_DECISIONS'), rbi = snapEntry('RBI:POLICY_RATES');
+  const repo = repoQuarterLevels(QUARTER_ENDS, mpc ? mpc.obs : [], rbi ? rbi.obs : [], padTo(FALLBACK.repo, n), isoToday());
+  const data = { repo: repo.levels, cpi: [], gdp: [], usdinr: padTo(FALLBACK.usdinr, n), brent: padTo(FALLBACK.brent, n) };
+  pointSrc = { repo: repo.src, cpi: [], gdp: [], usdinr: Array(n).fill('baseline'), brent: Array(n).fill('baseline') };
   const counts = { cpi: 0, gdp: 0 };
   QUARTERS.forEach((q, i) => {
     const c = cpiQuarter(cpiM, q);
@@ -1759,6 +1904,7 @@ function assembleIndiaData() {
   });
   liveMeta.cpiQuartersOfficial = counts.cpi;
   liveMeta.gdpQuartersOfficial = counts.gdp;
+  liveMeta.repoFromDecisions = repo.src.filter(s => s.startsWith('MPC ')).length;
   liveMeta.cpiMonthly = cpiMonths.map(d => ({ date: d, ...cpiM[d] }));
   liveMeta.gdpQuarterly = gq.map(d => ({ date: d, ...gdpQ[d] }));
   return data;
@@ -1784,9 +1930,20 @@ async function fetchFxDirect() {
   if (rows.length < 50 || rows.some(r => FX_COLS.some(c => !(r[c] > 0)))) throw new Error('Frankfurter series failed validation');
   return rows;
 }
+// Browser-fetched rates are kept across refreshes and used only while at least as new as the
+// saved series, so a failed or older browser fetch can never roll the FX views back.
+function fxDirectRows() {
+  const d = RUN.fxDirect, st = snapEntry('ECB:FX');
+  if (!d || !d.length || (st && st.last[0] > d[d.length - 1].date)) return null;
+  return d;
+}
+const fxDirectText = () => RUN.fxDirectFailed
+  ? `browser re-check failed · showing rates the browser fetched ${fmtIST(RUN.fxDirectAt)}`
+  : `fetched by browser ${fmtIST(RUN.fxDirectAt)}`;
 function applyFx(data) {
   let rows = null, state = 'baseline';
-  if (RUN.fxDirect) { rows = RUN.fxDirect; state = 'latest'; }
+  const direct = fxDirectRows();
+  if (direct) { rows = direct; state = RUN.fxDirectFailed ? 'cached' : 'latest'; }
   else { const x = entryState('ECB:FX'); if (x.st) { rows = fxRowsFromSnapshot(); state = x.state; } }
   liveMeta.fxRows = rows;
   if (!rows || !rows.length) {
@@ -1799,7 +1956,7 @@ function applyFx(data) {
   });
   const monMap = {};
   for (const r of rows) monMap[r.date.slice(0, 7)] = r;
-  extData.monINR = Object.keys(monMap).sort().map(mk => ({ x: mk + '-01', y: monMap[mk].INR }));
+  extData.monINR = Object.keys(monMap).filter(mk => mk >= '2021-01').sort().map(mk => ({ x: mk + '-01', y: monMap[mk].INR }));
   extData.dailyINR = rows.map(r => ({ x: r.date, y: r.INR }));
   extData.dailyDXY = rows.map(r => ({ x: r.date, y: dxyOfRow(r) }));
   extData.liveINR = true;
@@ -1857,13 +2014,18 @@ function applyCrossChecks(data) {
                       (first Friday). Only enter VERIFIED prints — no estimates.
    A2. US_MONTHLY   → append one verified point per print alongside US_FALLBACK
                       (feeds trend mini-charts in baseline mode; live series override).
-   B. US_RELEASES   → rolling ~35-day log of releases (actual/forecast/previous).
-                      Forecasts = Dow Jones / TE consensus as reported on the day.
-                      MANUAL ONLY: there is no automated consensus feed (ForexFactory
-                      refuses automated clients). This block is the backbone of the
-                      timeline, Surprise Tracker and the score's surprise inputs; a
-                      surprise is used in scores only if it covers the latest published
+   B. US_RELEASES   → CONSENSUS log: actual + forecast + previous as reported on the day
+                      (Dow Jones / TE consensus). MANUAL ONLY: there is no automated
+                      consensus feed (ForexFactory refuses automated clients).
+                      Release dates, reference months and as-released actuals ARE automated
+                      (DOL:CPI_RELEASE, DOL:EMPSIT_RELEASE, BEA:PCE_RELEASES), so a new
+                      release appears in the timeline and surprise panels without editing
+                      this file, marked "Consensus unavailable". Adding its row here (same
+                      indicator + month) merges into that event and enables the surprise.
+                      A surprise is used in scores only if it covers the latest published
                       FRED actual for that indicator (see usInputCurrency).
+   B2. US_UPCOMING  → consensus for coming releases (BLS dates are manual: bls.gov
+                      refuses automated clients; BEA Core PCE dates are automated).
    (Actual US values — CPI, PCE, NFP, real yield, DXY estimate — are automated.)
    C. US_MOVES      → optional verified market-move events for baseline mode.
    Last verified 10-Jun-2026 (evening IST, post-CPI):
@@ -2010,17 +2172,94 @@ function usSrcText(key, id, obsLabel) {
   return t;
 }
 
+// ─── release events: official dates/actuals + manual consensus ───────────────
+// <us-release-merge> — pure; tests/test_page_rules.py runs it in Node.
+const US_MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const usFamily = ind => String(ind || '').split(' · ')[0].trim();
+// Reference month 'YYYY-MM' of a release: explicit on official rows, else from 'Ind · Mon' + release date.
+function usRelRefMonth(r) {
+  if (r.ref) return r.ref;
+  const m = /·\s*([A-Za-z]{3})/.exec(r.ind || '');
+  if (!m) return null;
+  const mi = US_MONTHS.indexOf(m[1]);
+  if (mi < 0) return null;
+  const ry = +r.date.slice(0, 4), rm = +r.date.slice(5, 7) - 1;
+  return `${mi <= rm ? ry : ry - 1}-${String(mi + 1).padStart(2, '0')}`;
+}
+const usPrevMonth = ref => { let [y, m] = ref.split('-').map(Number); if (--m === 0) { m = 12; y--; } return `${y}-${String(m).padStart(2, '0')}`; };
+// Saved release logs -> events. logs.cpi / logs.nfp rows: [released, ref YYYYMM, actual];
+// logs.pce rows: [date, ref YYYYMM, released 0/1, actual]. seriesVal(key, 'YYYY-MM') reads the
+// current (possibly revised) series. The actual is the as-released value when the pipeline
+// recorded it, otherwise the current value, labelled as such. Official rows carry no consensus.
+function usOfficialEvents(logs, seriesVal) {
+  const out = [];
+  const spec = [['cpi', 'CPI YoY', '%', 'infl', 'BLS release (dol.gov copy)'],
+                ['nfp', 'NFP', 'K', 'nfp', 'BLS release (dol.gov copy)'],
+                ['pce', 'Core PCE YoY', '%', 'infl', 'BEA release schedule']];
+  for (const [key, fam, unit, type, src] of spec) {
+    for (const row of logs[key] || []) {
+      const [date, refNum] = row, released = key === 'pce' ? row[2] === 1 : true;
+      const recorded = key === 'pce' ? row[3] : row[2];
+      const ref = `${Math.floor(refNum / 100)}-${String(refNum % 100).padStart(2, '0')}`;
+      const ind = `${fam} · ${US_MONTHS[refNum % 100 - 1]}`;
+      if (!released) { out.push({ date, ind, ref, unit, type, src, official: true, upcoming: true, actual: null, forecast: null, previous: seriesVal(key, usPrevMonth(ref)) }); continue; }
+      const now = seriesVal(key, ref);
+      const actual = recorded ?? now;
+      out.push({ date, ind, ref, unit, type, src, official: true, upcoming: false, forecast: null,
+                 actual, actualBasis: recorded != null ? 'as released' : now != null ? 'as currently published' : null,
+                 previous: seriesVal(key, usPrevMonth(ref)) });
+    }
+  }
+  return out;
+}
+// One event per (indicator, reference month). Manual log rows keep their actual + consensus pair
+// (the surprise inputs) and take the official release date; official releases without a manual
+// row show their actual with forecast null ("Consensus unavailable", no surprise). Upcoming rows
+// disappear once that month is released; past upcoming rows without an actual are counted as expired.
+function usMergeReleases(manual, upcoming, official, today) {
+  const key = r => `${usFamily(r.ind)}|${usRelRefMonth(r)}`;
+  const rel = new Map(), up = new Map();
+  let expired = 0;
+  for (const o of official) if (!o.upcoming) rel.set(key(o), { ...o });
+  for (const m of manual) {
+    const k = key(m), o = rel.get(k);
+    rel.set(k, { ...m, ref: usRelRefMonth(m), date: o ? o.date : m.date, type: m.unit === 'K' ? 'nfp' : 'infl',
+                 upcoming: false, official: !!o, actualBasis: 'as released (manual log)',
+                 src: o ? `${o.src} · consensus: manual log` : 'manual log (verified)' });
+  }
+  for (const o of official) if (o.upcoming && !rel.has(key(o)) && o.date >= today) up.set(key(o), { ...o });
+  for (const u of upcoming) {
+    const k = key(u), o = up.get(k);
+    if (rel.has(k)) continue;
+    if ((o ? o.date : u.date) < today) { expired++; continue; }
+    up.set(k, { ...u, ref: usRelRefMonth(u), date: o ? o.date : u.date, actual: null, upcoming: true,
+                src: o ? `${o.src} · consensus: manual` : 'manual (consensus)' });
+  }
+  const byDate = (a, b) => a.date.localeCompare(b.date) || a.ind.localeCompare(b.ind);
+  return { released: [...rel.values()].sort(byDate), upcoming: [...up.values()].sort(byDate), expired };
+}
+// </us-release-merge>
+function usAllReleases() {
+  const rows = id => { const st = snapEntry(id); return st ? st.obs : null; };
+  const seriesVal = (key, ref) => { const s = usState.series[key]; const o = s && s.find(x => x.date.slice(0, 7) === ref); return o ? o.val : null; };
+  const official = usOfficialEvents({ cpi: rows('DOL:CPI_RELEASE'), nfp: rows('DOL:EMPSIT_RELEASE'), pce: rows('BEA:PCE_RELEASES') }, seriesVal);
+  return usMergeReleases(US_RELEASES, US_UPCOMING, official, isoToday());
+}
+
 // ─── derived snapshot (live where available, verified baseline otherwise) ────
 function usSnapshot() {
   const s = {};
+  const releases = usAllReleases().released;
   // monthly trio
-  for (const [key, fb] of [['cpi',US_FALLBACK.cpi], ['pce',US_FALLBACK.pce], ['nfp',US_FALLBACK.nfp]]) {
+  for (const [key, fb, fam] of [['cpi',US_FALLBACK.cpi,'CPI YoY'], ['pce',US_FALLBACK.pce,'Core PCE YoY'], ['nfp',US_FALLBACK.nfp,'NFP']]) {
     const ser = usState.series[key];
     if (ser && ser.length >= 2) {
       const last = ser[ser.length-1], prev = ser[ser.length-2];
+      const rel = releases.find(r => r.official && usFamily(r.ind) === fam && r.ref === last.date.slice(0, 7));
       s[key] = { val:last.val, valLabel:usMonthLabel(last.date), prev:prev.val,
                  prevLabel:usMonthLabel(prev.date), mo:last.val - prev.val, live:true,
-                 updated: usSrcText(key, {cpi:'CPIAUCNS', pce:'PCEPILFE', nfp:'PAYEMS'}[key], usMonthLabel(last.date)) };
+                 updated: usSrcText(key, {cpi:'CPIAUCNS', pce:'PCEPILFE', nfp:'PAYEMS'}[key], usMonthLabel(last.date)) +
+                          (rel ? ` · released ${fmtDay(rel.date)}` : '') };
     } else {
       s[key] = { val:fb.latest.val, valLabel:fb.latest.label, prev:fb.prev.val,
                  prevLabel:fb.prev.label, mo:fb.latest.val - fb.prev.val, live:false,
@@ -2050,20 +2289,22 @@ function usSnapshot() {
     s.dxy = { val:last.val, valLabel:usFmtDate(last.date), prev:prev.val, prevLabel:usFmtDate(prev.date),
               wkPct: w ? (last.val/w.val-1)*100 : null, moPct: m ? (last.val/m.val-1)*100 : null, live:true,
               updated:'Estimate: ICE formula on ECB reference rates · ' + usFmtDate(last.date) + ' · ' +
-                      (RUN.fxDirect ? 'fetched by browser this load' : provText('ECB:FX')) };
+                      (fxDirectRows() ? fxDirectText() : provText('ECB:FX')) };
   } else {
     const fb = US_FALLBACK.dxy;
     s.dxy = { val:fb.latest.val, valLabel:fb.latest.label, prev:null, prevLabel:null,
               wkPct:fb.weekPct, moPct:fb.monthPct, live:false,
               updated:'ICE DXY · baseline ' + US_VINTAGE + ' (not current)' };
   }
-  // latest surprises come only from the MANUAL release log (consensus is not automated).
-  // Missing stays null (never 0). A surprise counts as current only if its reference month
-  // is the latest published actual for that indicator.
-  const lastOf = re => US_RELEASES.filter(r => re.test(r.ind)).sort((a, b) => b.date.localeCompare(a.date))[0];
-  const cpiRel = lastOf(/^CPI YoY/), nfpRel = lastOf(/^NFP/);
-  s.cpiSurprise = cpiRel ? +(cpiRel.actual - cpiRel.forecast).toFixed(2) : null;
-  s.nfpSurprise = nfpRel ? (nfpRel.actual - nfpRel.forecast) : null;
+  // The latest release per indicator (official dates + manual consensus log). A surprise needs
+  // the manual consensus and the actual paired with it; missing stays null (never 0). It counts
+  // as current only if its reference month is the latest published actual for that indicator.
+  const lastOf = fam => releases.filter(r => usFamily(r.ind) === fam)
+    .sort((a, b) => (usRelRefMonth(b) || '').localeCompare(usRelRefMonth(a) || '') || b.date.localeCompare(a.date))[0];
+  const cpiRel = lastOf('CPI YoY'), nfpRel = lastOf('NFP');
+  const surprise = r => r && r.actual != null && r.forecast != null ? +(r.actual - r.forecast).toFixed(2) : null;
+  s.cpiSurprise = surprise(cpiRel);
+  s.nfpSurprise = surprise(nfpRel);
   s.cpiRel = cpiRel; s.nfpRel = nfpRel;
   s.cur = usInputCurrency(s);
   return s;
@@ -2078,15 +2319,6 @@ function usGoldilocks(surpriseK, cap) {   // Indian equities NFP rule
   if (surpriseK >= -50) return -Math.min(cap, -surpriseK/12);
   return -Math.min(cap, 8 + (-surpriseK-50)/25);                       // growth scare
 }
-// Reference month of a manual release row, e.g. 'CPI YoY · May' released 2026-06-10 → '2026-05'.
-function usRelRefMonth(r) {
-  const m = /·\s*([A-Za-z]{3})/.exec(r.ind || '');
-  if (!m) return null;
-  const mi = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'].indexOf(m[1]);
-  if (mi < 0) return null;
-  const ry = +r.date.slice(0, 4), rm = +r.date.slice(5, 7) - 1;
-  return `${mi <= rm ? ry : ry - 1}-${String(mi + 1).padStart(2, '0')}`;
-}
 const usGoodState = st => ['latest', 'cached', 'snapshot'].includes(st);
 function usInputCurrency(s) {
   const out = {}, why = {};
@@ -2097,10 +2329,12 @@ function usInputCurrency(s) {
   for (const [k, rel, key] of [['cpi', s.cpiRel, 'cpi'], ['nfp', s.nfpRel, 'nfp']]) {
     const latest = usState.rawLast[key] ? usState.rawLast[key].slice(0, 7) : null;
     const ref = rel ? usRelRefMonth(rel) : null;
-    out[k] = !!(rel && latest && ref === latest);
-    why[k] = out[k] ? '' : !rel ? 'no manual release logged'
+    const surprise = k === 'cpi' ? s.cpiSurprise : s.nfpSurprise;
+    out[k] = !!(rel && latest && ref === latest && surprise != null);
+    why[k] = out[k] ? '' : !rel ? 'no release recorded'
       : !latest ? `cannot confirm it is the latest print (no ${key.toUpperCase()} data)`
-      : `manual log ends at ${fmtMonth(ref + '-01')}; latest published actual is ${fmtMonth(latest + '-01')}`;
+      : ref !== latest ? `latest recorded release is ${fmtMonth(ref + '-01')}; latest published actual is ${fmtMonth(latest + '-01')}`
+      : `${fmtMonth(ref + '-01')} released ${fmtDay(rel.date)}; consensus unavailable (not automated; add it to US_RELEASES)`;
   }
   return { ...out, why };
 }
@@ -2254,7 +2488,7 @@ function usSetWindow(days) {
 function usRenderTimeline() {
   const cutoff = new Date(Date.now() - usState.windowDays*86400000);
   const rows = [];
-  for (const r of US_RELEASES) if (new Date(r.date) >= cutoff)
+  for (const r of usAllReleases().released) if (new Date(r.date) >= cutoff)
     rows.push({ sortDate:r.date, html: usReleaseRow(r) });
   const moves = usState.series.ry || usState.series.dxy ? usLiveMoveEvents()
               : US_MOVES.map(m => ({ ...m, type:'move', fmtV:v=>v.toFixed(2)+(m.unit==='%'?'%':''), live:false }));
@@ -2265,24 +2499,29 @@ function usRenderTimeline() {
   document.getElementById('usTimelineBody').innerHTML = rows.map(r => r.html).join('');
   document.getElementById('usTimelineEmpty').style.display = rows.length ? 'none' : 'block';
 }
+// A release row. Without a consensus the actual is still shown, the surprise is "unavailable"
+// and the asset pills read n/a (they are surprise-based).
 function usReleaseRow(r) {
-  const u = r.unit === 'K' ? 'K' : '%';
-  const f = v => r.unit === 'K' ? `${v>=0?'+':''}${v}K` : `${v.toFixed(1)}%`;
-  const sur = +(r.actual - r.forecast).toFixed(2);
-  const surTxt = r.unit === 'K' ? `${sur>0?'+':''}${sur}K` : `${sur>0?'+':''}${sur.toFixed(1)}pp`;
-  const surCls = Math.abs(sur) < (r.unit==='K' ? 5 : 0.05) ? '' : sur > 0 ? 'sur-pos' : 'sur-neg';
-  const d = r.actual - r.previous;
-  const imp = usReleaseImpact(r);
+  const f = v => v == null ? '–' : r.unit === 'K' ? `${v>=0?'+':''}${Math.round(v)}K` : `${v.toFixed(1)}%`;
+  const hasSur = r.actual != null && r.forecast != null;
+  const sur = hasSur ? +(r.actual - r.forecast).toFixed(2) : null;
+  const surTxt = !hasSur ? 'unavailable' : r.unit === 'K' ? `${sur>0?'+':''}${Math.round(sur)}K` : `${sur>0?'+':''}${sur.toFixed(1)}pp`;
+  const surCls = !hasSur || Math.abs(sur) < (r.unit==='K' ? 5 : 0.05) ? '' : sur > 0 ? 'sur-pos' : 'sur-neg';
+  const d = r.actual != null && r.previous != null ? r.actual - r.previous : null;
+  const dTxt = d == null ? '–' : `${d>0?'+':''}${r.unit==='K' ? Math.round(d)+'K' : d.toFixed(1)+'pp'}`;
+  const imp = hasSur ? usReleaseImpact(r) : null;
+  const na = '<span class="pill neut" title="No consensus, so no surprise to map">n/a</span>';
+  const basis = r.actualBasis && !/^as released/.test(r.actualBasis) ? ` (${r.actualBasis})` : '';
   return `<tr>
     <td class="mono">${usFmtDate(r.date)}</td>
     <td><div class="us-ind-cell">${r.ind}</div>
-        <div class="us-afp">Act ${f(r.actual)} · Fcst ${f(r.forecast)} · Prev ${f(r.previous)} · Surprise <span class="${surCls}">${surTxt}</span></div>
+        <div class="us-afp">Act ${f(r.actual)}${basis} · ${r.forecast != null ? 'Fcst ' + f(r.forecast) : 'Consensus unavailable'} · Prev ${f(r.previous)} · Surprise <span class="${surCls}">${surTxt}</span></div>
         ${r.note ? `<div class="us-afp">${r.note}</div>` : ''}</td>
     <td class="mono">${f(r.previous)}</td>
     <td class="mono"><strong>${f(r.actual)}</strong></td>
-    <td class="mono chg ${d>0?'up':d<0?'down':''}">${d>0?'+':''}${r.unit==='K'?Math.round(d)+'K':d.toFixed(1)+'pp'}</td>
-    <td>${usPill(imp.gold)}</td><td>${usPill(imp.silver)}</td><td>${usPill(imp.eq)}</td>
-    <td class="us-row-src">${'release · verified'}</td></tr>`;
+    <td class="mono chg ${d>0?'up':d<0?'down':''}">${dTxt}</td>
+    ${imp ? `<td>${usPill(imp.gold)}</td><td>${usPill(imp.silver)}</td><td>${usPill(imp.eq)}</td>` : `<td>${na}</td><td>${na}</td><td>${na}</td>`}
+    <td class="us-row-src">${escHtml(r.src || 'release · verified')}</td></tr>`;
 }
 function usMoveRow(m) {
   const d = m.val - m.prev, pct = /DXY/.test(m.ind);
@@ -2414,30 +2653,21 @@ function usBuildTrendCharts() {
 // ─── surprise tracker · bullet charts (Actual vs Forecast) + impact tracker ───
 const SUR_COLOR = { hawk:'#dc2626', dove:'#16a34a', neut:'#9b958f' };
 function usSurColor(actual, forecast, unit) {
-  if (actual == null) return SUR_COLOR.neut;
+  if (actual == null || forecast == null) return SUR_COLOR.neut;
   const band = unit === 'K' ? 5 : 0.05;
   const d = actual - forecast;
   return Math.abs(d) < band ? SUR_COLOR.neut : d > 0 ? SUR_COLOR.hawk : SUR_COLOR.dove;
 }
 
-// merge verified releases + live FF actuals + upcoming consensus into one event list
+// One event list for both panels: released events with an actual (consensus from the manual
+// log where it exists, otherwise grey "no consensus" bars) + upcoming events that have a
+// consensus (hollow). Upcoming dates without a consensus have nothing to plot; they are listed
+// in the note instead.
 function usSurEvents() {
-  const ev = [];
-  for (const r of US_RELEASES) {
-    const type = r.unit === 'K' ? 'nfp' : 'infl';
-    ev.push({ date:r.date, ind:r.ind, actual:r.actual, forecast:r.forecast,
-              previous:r.previous, unit:r.unit, type, upcoming:false });
-  }
-  // upcoming from baseline, then let live FF refine/extend
-  const haveActual = (date, ind) => US_RELEASES.some(r => r.date === date && r.ind.split(' · ')[0] === ind.split(' · ')[0]);
-  const todayIso = new Date().toISOString().slice(0,10);
-  usState.expiredUpcoming = 0;
-  for (const u of US_UPCOMING) {
-    if (haveActual(u.date, u.ind)) continue;           // auto-fill: realized takes over
-    if (u.date < todayIso) { usState.expiredUpcoming++; continue; }   // date passed, actual not logged
-    ev.push({ date:u.date, ind:u.ind, actual:null, forecast:u.forecast,
-              previous:u.previous, unit:u.unit, type:u.type, upcoming:true });
-  }
+  const all = usAllReleases();
+  usState.expiredUpcoming = all.expired;
+  usState.upcomingNoConsensus = all.upcoming.filter(e => e.forecast == null);
+  const ev = [...all.released.filter(e => e.actual != null), ...all.upcoming.filter(e => e.forecast != null)];
   // live FF upcoming (current-week consensus) — only if not already present
   if (usState.ff) {
     const today = new Date().toISOString().slice(0,10);
@@ -2464,6 +2694,7 @@ function usBulletPlugin(events) {
       ctx.save();
       meta.data.forEach((bar, i) => {
         const e = events[i]; if (!e) return;
+        if (e.forecast == null) return;        // official actual without consensus: plain grey bar, no tick
         const halfW = (bar.width || 16) / 2;
         // forecast tick (consensus marker)
         const fy = y.getPixelForValue(e.forecast);
@@ -2512,11 +2743,14 @@ function usBuildBulletPanel(canvasId, chartKey, events, unit, yTitle, fmtY) {
       data[idx].x = new Date(new Date(events[idx].date).getTime() + off);
     });
   });
-  const bg = events.map(e => e.upcoming ? 'transparent' : usSurColor(e.actual, e.forecast, e.unit) + 'cc');
+  const bg = events.map(e => e.upcoming ? 'transparent' : e.forecast == null ? '#cbd5e1' : usSurColor(e.actual, e.forecast, e.unit) + 'cc');
   if (usSurpriseCharts[chartKey]) usSurpriseCharts[chartKey].destroy();
   usSurpriseCharts[chartKey] = new Chart(el.getContext('2d'), {
     type: 'bar',
-    data: { datasets: [{ data, backgroundColor: bg, borderWidth: 0, borderRadius: 3, barThickness: 16 }] },
+    data: { datasets: [{ data, backgroundColor: bg, borderRadius: 3, barThickness: 16,
+                         // no-consensus bars: light fill with a dark outline (≥3:1 against the panel)
+                         borderColor: events.map(e => !e.upcoming && e.forecast == null ? '#475569' : 'transparent'),
+                         borderWidth: events.map(e => !e.upcoming && e.forecast == null ? 1.5 : 0) }] },
     options: {
       responsive: true, maintainAspectRatio: false,
       layout: { padding: { top: 16 } },
@@ -2534,14 +2768,15 @@ function usBuildBulletPanel(canvasId, chartKey, events, unit, yTitle, fmtY) {
               const e = events[c.dataIndex];
               const f = v => v == null ? '—' : unit === 'K' ? `${v>=0?'+':''}${Math.round(v)}K` : `${v.toFixed(1)}%`;
               const lines = [
-                `  Actual    : ${e.upcoming ? 'pending' : f(e.actual)}`,
-                `  Forecast  : ${f(e.forecast)}`,
+                `  Actual    : ${e.upcoming ? 'pending' : f(e.actual)}${e.actualBasis && !/^as released/.test(e.actualBasis) ? ' (' + e.actualBasis + ')' : ''}`,
+                `  Forecast  : ${e.forecast == null ? 'consensus unavailable' : f(e.forecast)}`,
                 `  Previous  : ${f(e.previous)}`
               ];
               if (!e.upcoming) {
-                const sur = +(e.actual - e.forecast).toFixed(2);
-                lines.push(`  Surprise  : ${unit==='K' ? (sur>0?'+':'')+Math.round(sur)+'K' : (sur>0?'+':'')+sur.toFixed(1)+'pp'}`);
+                const sur = e.forecast == null ? null : +(e.actual - e.forecast).toFixed(2);
+                lines.push(`  Surprise  : ${sur == null ? 'unavailable' : unit==='K' ? (sur>0?'+':'')+Math.round(sur)+'K' : (sur>0?'+':'')+sur.toFixed(1)+'pp'}`);
               }
+              if (e.src) lines.push(`  Source    : ${e.src}`);
               return lines;
             }
           }
@@ -2566,17 +2801,17 @@ function usBuildImpactTracker() {
   const grid = document.getElementById('usImpactGrid');
   if (!grid) return;
   const cur = usSnapshot().cur;
-  if (!cur.cpi || !cur.nfp) {     // the tracker reads only the manual surprise log
-    const tag = document.getElementById('usImpactTag');
+  const tag = document.getElementById('usImpactTag');
+  if (!cur.cpi || !cur.nfp) {     // needs a consensus for the latest CPI and payroll releases
     if (tag) setStateTag(tag, ['stale']);
     grid.innerHTML = `<div class="us-impact-card" style="--ic:#9a3412"><div class="us-impact-asset">Not current</div>
-      <div class="us-impact-reason">CPI: ${cur.why.cpi || 'current'}.<br>NFP: ${cur.why.nfp || 'current'}.<br>
+      <div class="us-impact-reason">CPI: ${escHtml(cur.why.cpi || 'current')}.<br>NFP: ${escHtml(cur.why.nfp || 'current')}.<br>
       Add the latest releases with their consensus to <code>US_RELEASES</code> to re-enable this read.</div></div>`;
     document.getElementById('usImpactNote').textContent =
-      'Withheld: this tracker maps the manual surprise log, which does not cover the latest published prints. Consensus forecasts are not automated (no accessible feed).';
+      'Withheld: this tracker maps surprises (actual − consensus) for the latest CPI and payroll releases. Official actuals are automated; consensus forecasts are not (no accessible feed).';
     return;
   }
-  const ev = usSurEvents().filter(e => !e.upcoming);
+  const ev = usSurEvents().filter(e => !e.upcoming && e.forecast != null && e.actual != null);
   const inflRecent = ev.filter(e => e.type === 'infl').slice(-3);
   const nfpRecent  = ev.filter(e => e.type === 'nfp').slice(-1);
   const inflLean = inflRecent.reduce((a, e) => a + (e.actual - e.forecast), 0);   // pp, + = hot
@@ -2623,17 +2858,22 @@ function usBuildImpactTracker() {
 }
 
 function usBuildSurpriseChart() {
-  if (typeof Chart === 'undefined') return;
   const ev = usSurEvents();
-  const infl = ev.filter(e => e.type === 'infl');
-  const nfp  = ev.filter(e => e.type === 'nfp');
-  usBuildBulletPanel('usSurpriseInfl', 'infl', infl, '%', 'YoY %', v => v.toFixed(1) + '%');
-  usBuildBulletPanel('usSurpriseNfp',  'nfp',  nfp,  'K', 'K jobs', v => v + 'K');
+  if (typeof Chart !== 'undefined') {     // the tracker and the note below do not need Chart.js
+    const infl = ev.filter(e => e.type === 'infl');
+    const nfp  = ev.filter(e => e.type === 'nfp');
+    usBuildBulletPanel('usSurpriseInfl', 'infl', infl, '%', 'YoY %', v => v.toFixed(1) + '%');
+    usBuildBulletPanel('usSurpriseNfp',  'nfp',  nfp,  'K', 'K jobs', v => v + 'K');
+  }
   usBuildImpactTracker();
   const real = ev.filter(e => !e.upcoming), up = ev.filter(e => e.upcoming);
+  const withCons = real.filter(e => e.forecast != null).length;
   const lastLogged = US_RELEASES.map(r => r.date).sort().pop();
+  const noCons = usState.upcomingNoConsensus || [];
   document.getElementById('usSurpriseNote').textContent =
-    `MANUAL log (last entry ${lastLogged || '–'}) · ${real.length} realized releases + ${up.length} upcoming (hollow)` +
+    `${real.length} releases: ${withCons} with consensus (manual log, last entry ${lastLogged || '–'}), ` +
+    `${real.length - withCons} official actuals without consensus (outlined, surprise unavailable) · ${up.length} upcoming with consensus (hollow)` +
+    (noCons.length ? ` · scheduled, consensus unavailable: ${noCons.map(e => `${e.ind} on ${fmtDay(e.date)}`).join(', ')}` : '') +
     (usState.expiredUpcoming ? ` · ${usState.expiredUpcoming} past forecasts hidden (actual not logged)` : '');
 }
 
@@ -2680,6 +2920,8 @@ function renderAll() {
     sourceStatus.repo = rbiX.st ? rbiX.state : 'baseline';
   });
   if (data) {
+    guard('quarterly values', () => renderQuarterValues(data));
+    guard('monthly external summary', renderMonthlySummary);
     guard('macro chart', () => chartOrNotice('macroChart', () => buildChart(data)));
     guard('external charts', () => chartOrNotice('externalMonthlyChart', () => buildExternalChart()));
     guard('stat cards', () => updateStatCards(data));
@@ -2708,27 +2950,90 @@ function chartOrNotice(canvasId, build) {
   build();
 }
 
-async function serverRefresh(force) {
+// <snapshot-accept> — pure; tests/test_page_rules.py runs it in Node.
+// The only way new data reaches the page. Per source, the copy attempted later wins, so a late
+// poll, an older cached copy of the published file or a slow response can never roll a source
+// back. Returns what changed on screen: periods added after the newest one shown, and existing
+// points whose values were revised.
+const attemptMs = e => { const t = Date.parse((e && e.last_attempt_at) || ''); return isNaN(t) ? -Infinity : t; };
+function obsChanges(oldObs, newObs) {
+  const old = new Map((oldObs || []).map(r => [r[0], JSON.stringify(r.slice(1))]));
+  const newestOld = oldObs && oldObs.length ? oldObs[oldObs.length - 1][0] : null;
+  let added = 0, revised = 0, newest = null;
+  const revisedDates = [];
+  for (const r of newObs || []) {
+    if (!old.has(r[0])) { if (newestOld === null || r[0] > newestOld) { added++; newest = r[0]; } }
+    else if (old.get(r[0]) !== JSON.stringify(r.slice(1))) { revised++; revisedDates.push(r[0]); }
+  }
+  return { added, revised, newest, revisedDates };
+}
+function acceptSnapshot(cur, inc) {
+  const curSrc = (cur && cur.sources) || {}, incSrc = (inc && inc.sources) || {};
+  const sources = {}, changes = {}, kept = [];
+  for (const id of new Set([...Object.keys(curSrc), ...Object.keys(incSrc)])) {
+    const a = curSrc[id], b = incSrc[id];
+    if (!b) { sources[id] = a; continue; }
+    if (a && attemptMs(a) > attemptMs(b)) { sources[id] = a; kept.push(id); continue; }
+    sources[id] = b;
+    const c = obsChanges(a ? a.observations : [], b.observations);
+    if (c.added || c.revised) changes[id] = c;
+  }
+  const gens = [cur && cur.generated_at, inc && inc.generated_at].filter(Boolean).sort();
+  return { snapshot: { ...(cur || {}), ...(inc || {}), generated_at: gens.pop() || null, sources }, changes, kept };
+}
+// </snapshot-accept>
+
+function applySnapshot(inc) {
+  const r = acceptSnapshot(window.MACRO_SNAPSHOT, inc);
+  window.MACRO_SNAPSHOT = r.snapshot;
+  for (const [id, c] of Object.entries(r.changes)) {
+    const p = RUN.changes[id];
+    RUN.changes[id] = !p ? c : { added: p.added + c.added, revised: p.revised + c.revised,
+      newest: c.newest || p.newest, revisedDates: [...new Set([...p.revisedDates, ...c.revisedDates])] };
+  }
+  if (r.kept.length) console.info('kept the newer data already shown for', r.kept.join(', '));
+  return r;
+}
+// Browser-fetched ECB rows (file:// and hosted). Kept across refreshes; replaced only by rows at
+// least as new; a failed attempt keeps the previous rows and marks them as not re-checked.
+function applyFxDirect(settled) {
+  const before = (fxDirectRows() || fxRowsFromSnapshot() || []).map(r => r.date);
+  if (settled.status === 'fulfilled') {
+    const rows = settled.value, prev = RUN.fxDirect;
+    if (!prev || rows[rows.length - 1].date >= prev[prev.length - 1].date) { RUN.fxDirect = rows; RUN.fxDirectAt = new Date().toISOString(); }
+    RUN.fxDirectFailed = false;
+  } else {
+    console.warn('direct ECB fetch failed:', settled.reason && settled.reason.message);
+    RUN.fxDirectFailed = true;
+  }
+  const after = (fxDirectRows() || fxRowsFromSnapshot() || []).map(r => r.date);
+  const last = before.length ? before[before.length - 1] : null;
+  const added = after.filter(d => last === null || d > last);
+  if (added.length) RUN.changes['ECB:FX'] = { added: added.length, revised: 0, newest: added[added.length - 1], revisedDates: [], browser: true };
+}
+
+// Local server: health check, then refresh. Returns {snapshot, run}, or null when no dashboard
+// server answers. Changes nothing on the page: the caller applies the result after its sequence check.
+async function serverFetch(force) {
   try {
     const h = await fetch('/api/health', { cache: 'no-store', signal: AbortSignal.timeout(4000) });
     const hj = h.ok ? await h.json() : null;
     if (!hj || hj.app !== 'indian-macro-dashboard') throw new Error('not the dashboard server');
   } catch (e) {
-    RUN.mode = 'http-no-server';
-    return false;
+    return null;
   }
-  RUN.mode = 'server';
-  setBadge('loading', force ? 'Re-checking all sources…' : 'Checking sources…');
   const r = await fetch('/api/refresh' + (force ? '?force=1' : ''), {
     method: 'POST', headers: { 'X-Dashboard': '1' }, cache: 'no-store', signal: AbortSignal.timeout(180000) });
   let j = null;
   try { j = await r.json(); } catch (e) { /* handled below */ }
   if (!r.ok || !j || !j.snapshot) throw new Error((j && j.error) || `refresh request failed (HTTP ${r.status})`);
-  window.MACRO_SNAPSHOT = j.snapshot;
+  return j;
+}
+function applyServerRun(j) {
+  RUN.mode = 'server';
   RUN.ok = true; RUN.at = j.run.at; RUN.forced = !!j.run.forced; RUN.problems = j.run.problems || [];
-  RUN.durationMs = j.run.duration_ms;
+  RUN.durationMs = j.run.duration_ms; RUN.error = null;
   RUN.results = Object.fromEntries((j.run.results || []).map(x => [x.id, x]));
-  return true;
 }
 
 function showNotice(kind, html) {
@@ -2739,9 +3044,9 @@ function showNotice(kind, html) {
 }
 const escHtml = t => String(t).replace(/[&<>"]/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c]));
 
-// Hosted only: re-read the published snapshot, bypassing caches, so a page left open (or the
-// Refresh button) picks up the scheduled job's newer data. Invalid data is ignored.
-async function reloadHostedSnapshot() {
+// Hosted only: read the published snapshot, bypassing caches, so a page left open (or the
+// Refresh button) picks up the scheduled job's newer data. Invalid data is rejected.
+async function fetchHostedSnapshot() {
   const r = await fetch('data/macro_snapshot.js', { cache: 'no-store', signal: AbortSignal.timeout(15000) });
   if (!r.ok) throw new Error(`published data HTTP ${r.status}`);
   const text = await r.text(), key = 'window.MACRO_SNAPSHOT = ';
@@ -2749,84 +3054,111 @@ async function reloadHostedSnapshot() {
   if (i < 0) throw new Error('published data has no snapshot');
   const snap = JSON.parse(text.slice(i + key.length).trim().replace(/;$/, ''));
   if (!snap || typeof snap.sources !== 'object' || !Object.keys(snap.sources).length) throw new Error('published snapshot is empty');
-  window.MACRO_SNAPSHOT = snap;
+  return snap;
 }
 
+let firstPaintDone = false;
 async function loadAllData(force = false) {
   const seq = ++loadSeq;
   setLoading(true);
-  RUN.ok = false; RUN.results = {}; RUN.error = null; RUN.fxDirect = null; RUN.problems = [];
   const runMode = detectRunMode(location);
-  if (runMode === 'hosted') RUN.mode = 'hosted';
+  if (!firstPaintDone) {                         // saved data / baseline, instantly (first load only:
+    firstPaintDone = true;                       // later refreshes keep the current view until data arrives)
+    if (runMode === 'hosted') RUN.mode = 'hosted';
+    renderAll();
+  }
   try {
-    renderAll();                                   // saved data / baseline, instantly
+    // 1) collect: nothing below changes the page or RUN until the sequence check
+    let got;
     if (runMode === 'hosted') {
-      try { await reloadHostedSnapshot(); } catch (e) { console.warn('hosted snapshot reload failed:', e.message); RUN.error = e.message; }
-      try { RUN.fxDirect = await fetchFxDirect(); } catch (e) { console.warn('direct ECB fetch failed:', e.message); }
+      const [snap, fx] = await Promise.allSettled([fetchHostedSnapshot(), fetchFxDirect()]);
+      got = { kind: 'hosted', snap, fx };
+    } else if (location.protocol === 'file:') {
+      const [fx] = await Promise.allSettled([fetchFxDirect()]);
+      got = { kind: 'file', fx };
+    } else {
+      setBadge('loading', force ? 'Re-checking all sources…' : 'Checking sources…');
+      try { const j = await serverFetch(force); got = j ? { kind: 'server', j } : { kind: 'no-server' }; }
+      catch (e) { got = { kind: 'server-failed', error: e.message }; }
+    }
+    if (seq !== loadSeq) return;                   // a newer load started meanwhile: drop this result
+    // 2) accept
+    RUN.changes = {}; RUN.refreshedAt = new Date().toISOString(); RUN.error = null;
+    if (got.kind === 'hosted') {
+      RUN.mode = 'hosted';
+      if (got.snap.status === 'fulfilled') applySnapshot(got.snap.value);
+      else { RUN.error = got.snap.reason.message; console.warn('hosted snapshot reload failed:', RUN.error); }
+      applyFxDirect(got.fx);
       const gen = window.MACRO_SNAPSHOT && window.MACRO_SNAPSHOT.generated_at;
       RUN.ok = !!gen; RUN.at = gen || null;
-      if (gen) showNotice('info', `Data checked by scheduled job at ${escHtml(fmtIST(gen))}` +
+    } else if (got.kind === 'file') {
+      RUN.mode = 'file';
+      applyFxDirect(got.fx);
+    } else if (got.kind === 'server') {
+      applySnapshot(got.j.snapshot);
+      applyServerRun(got.j);
+    } else {
+      RUN.mode = got.kind === 'no-server' ? 'http-no-server' : 'server';
+      RUN.ok = false; RUN.results = {}; RUN.error = got.error || null;
+    }
+    // 3) render once, then explain
+    renderAll();
+    if (RUN.mode === 'hosted') {
+      if (RUN.ok) showNotice('info', `Data checked by scheduled job at ${escHtml(fmtIST(RUN.at))}` +
         (RUN.error ? ` <span>(could not re-read newer data: ${escHtml(RUN.error)})</span>` : ''));
       else showNotice('warn', '<strong>No published data found</strong> — showing embedded baseline only.');
-    } else if (location.protocol === 'file:') {
-      RUN.mode = 'file';
-      try { RUN.fxDirect = await fetchFxDirect(); } catch (e) { console.warn('direct ECB fetch failed:', e.message); }
-    } else {
-      try {
-        const ok = await serverRefresh(force);
-        if (!ok) showNotice('warn', '<strong>Dashboard server not detected — showing saved data only, no automatic updates.</strong> ' +
-          'Open the dashboard with <code>Open_Indian_Macro_Dashboard.cmd</code> to enable updates.');
-      } catch (e) {
-        RUN.ok = false; RUN.error = e.message;
-        showNotice('warn', `<strong>Data refresh failed — showing saved data.</strong> ${escHtml(e.message)}. Press Refresh Data to retry.`);
-      }
-    }
-    if (seq !== loadSeq) return;                   // a newer load started meanwhile
-    renderAll();
-    if (RUN.mode === 'server' && RUN.ok) schedulePendingPoll(seq, 0);
-    if (RUN.mode === 'server' && RUN.ok) {
-      const failed = Object.values(RUN.results).filter(x => x.action === 'failed');
-      const parts = [];
-      const pending = Object.values(RUN.results).filter(x => x.action === 'pending');
-      if (pending.length)
-        parts.push(`<strong>${pending.length} slow source${pending.length > 1 ? 's are' : ' is'} still being checked</strong> ` +
-          `(${pending.map(x => escHtml(x.id)).join(', ')}). Saved data is shown meanwhile; results apply automatically when they arrive.`);
-      if (failed.length)
-        parts.push(`<strong>${failed.length} of ${Object.keys(RUN.results).length} sources could not be refreshed</strong> ` +
-          `(${failed.map(x => escHtml(x.id + ': ' + x.error.detail)).join('; ')}). Their last saved data is shown and marked CACHED.`);
-      if (RUN.problems.length)
-        parts.push(`<strong>Saved data problem:</strong> ${RUN.problems.map(escHtml).join('; ')}. Affected sources were re-fetched where possible.`);
-      showNotice(parts.length ? 'warn' : null, parts.join('<br>'));
+    } else if (got.kind === 'no-server') {
+      showNotice('warn', '<strong>Dashboard server not detected — showing saved data only, no automatic updates.</strong> ' +
+        'Open the dashboard with <code>Open_Indian_Macro_Dashboard.cmd</code> to enable updates.');
+    } else if (got.kind === 'server-failed') {
+      showNotice('warn', `<strong>Data refresh failed — showing saved data.</strong> ${escHtml(RUN.error)}. Press Refresh Data to retry.`);
+    } else if (RUN.mode === 'server') {
+      serverNotice();
+      schedulePendingPoll(seq, 0);
     }
   } catch (e) {
     console.error(e);
     showNotice('warn', `<strong>Unexpected error while loading data:</strong> ${escHtml(e.message)}. Saved data is still shown where possible.`);
   } finally {
-    if (seq === loadSeq) { setLoading(false); updateTimestamp(); guard('header badge', updateHeaderBadge); }
+    if (seq === loadSeq) { setLoading(false); updateTimestamp(); guard('header badge', updateHeaderBadge); guard('refresh summary', renderRefreshSummary); }
   }
+}
+function serverNotice() {
+  const failed = Object.keys(RUN.results).filter(id => entryState(id).state === 'cached');
+  const pending = Object.values(RUN.results).filter(x => x.action === 'pending');
+  const parts = [];
+  if (pending.length)
+    parts.push(`<strong>${pending.length} slow source${pending.length > 1 ? 's are' : ' is'} still being checked</strong> ` +
+      `(${pending.map(x => escHtml(x.id)).join(', ')}). Saved data is shown meanwhile; results apply automatically when they arrive.`);
+  if (failed.length)
+    parts.push(`<strong>${failed.length} of ${Object.keys(RUN.results).length} sources could not be refreshed</strong> ` +
+      `(${failed.map(id => { const e = snapEntry(id), r = RUN.results[id]; return escHtml(id + ': ' + ((r && r.error && r.error.detail) || (e && e.meta.last_error && e.meta.last_error.detail) || 'error')); }).join('; ')}). ` +
+      'Their last saved data is shown and marked CACHED.');
+  if (RUN.problems.length)
+    parts.push(`<strong>Saved data problem:</strong> ${RUN.problems.map(escHtml).join('; ')}. Affected sources were re-fetched where possible.`);
+  showNotice(parts.length ? 'warn' : null, parts.join('<br>'));
 }
 
 // Slow providers finish in the background on the server; pick their results up progressively.
+// A poll belongs to one load: if a newer load starts while it is in flight, its answer is dropped.
 function schedulePendingPoll(seq, attempt) {
   const pending = Object.values(RUN.results).some(x => x.action === 'pending');
   if (!pending || attempt >= 12) return;
   setTimeout(async () => {
     if (seq !== loadSeq) return;
-    try {
-      const prevResults = RUN.results;
-      if (!(await serverRefresh(false)) || seq !== loadSeq) return;
-      // keep this load's outcome for sources that were not pending (the poll only reuses them)
-      for (const [id, r] of Object.entries(prevResults)) if (r.action !== 'pending' && RUN.results[id] && RUN.results[id].action === 'reused') RUN.results[id] = r;
-      guard('re-render', renderAll);
-      const failedIds = Object.keys(RUN.results).filter(id => entryState(id).state === 'cached');
-      const stillPending = Object.values(RUN.results).filter(x => x.action === 'pending');
-      if (!stillPending.length && !failedIds.length && !RUN.problems.length) showNotice(null);
-      else if (!stillPending.length) showNotice('warn', `<strong>${failedIds.length} source(s) could not be refreshed</strong> ` +
-        `(${failedIds.map(id => { const e = snapEntry(id); return escHtml(id + ': ' + ((e && e.meta.last_error && e.meta.last_error.detail) || 'error')); }).join('; ')}). ` +
-        'Their last saved data is shown and marked CACHED.');
-      updateTimestamp(); guard('header badge', updateHeaderBadge);
-      schedulePendingPoll(seq, attempt + 1);
-    } catch (e) { console.warn('pending poll failed:', e.message); }
+    let j = null;
+    try { j = await serverFetch(false); } catch (e) { console.warn('pending poll failed:', e.message); }
+    if (seq !== loadSeq) return;
+    if (!j) { schedulePendingPoll(seq, attempt + 1); return; }
+    const prevResults = RUN.results;
+    applySnapshot(j.snapshot);
+    applyServerRun(j);
+    // keep this load's outcome for sources that were not pending (the poll only reuses them)
+    for (const [id, r] of Object.entries(prevResults)) if (r.action !== 'pending' && RUN.results[id] && RUN.results[id].action === 'reused') RUN.results[id] = r;
+    guard('re-render', renderAll);
+    serverNotice();
+    updateTimestamp(); guard('header badge', updateHeaderBadge); guard('refresh summary', renderRefreshSummary);
+    schedulePendingPoll(seq, attempt + 1);
   }, 5000);
 }
 
@@ -2840,6 +3172,89 @@ function setLoading(isLoading) {
   btn.disabled = isLoading;
   icon.classList.toggle('spinning', isLoading);
   if (isLoading) setBadge('loading', 'Loading saved data…');
+}
+
+// ─── WHAT THE LAST REFRESH CHANGED ────────────────────────────────────────────
+const SRC_LABEL = {
+  'RBI:POLICY_RATES': 'RBI current rates', 'RBI:MPC_DECISIONS': 'RBI MPC decisions',
+  'MOSPI:CPI_2024': 'India CPI', 'MOSPI:CPI_2012': 'India CPI (base 2012)',
+  'MOSPI:GDP_2022_23': 'India GDP', 'MOSPI:GDP_2011_12': 'India GDP (base 2011-12)',
+  'ECB:FX': 'ECB FX rates', 'FRED:MCOILBRENTEU': 'Brent', 'FRED:CPIAUCNS': 'US CPI', 'FRED:PCEPILFE': 'US Core PCE',
+  'FRED:PAYEMS': 'US payrolls', 'FRED:DFII10': 'US real yield', 'DOL:CPI_RELEASE': 'US CPI release',
+  'DOL:EMPSIT_RELEASE': 'US jobs release', 'BEA:PCE_RELEASES': 'US PCE release schedule',
+  'WB:CPI_ANNUAL': 'World Bank CPI', 'WB:GDP_ANNUAL': 'World Bank GDP' };
+const srcLabel = id => SRC_LABEL[id] || id;
+const refMonthIso = n => `${Math.floor(n / 100)}-${String(n % 100).padStart(2, '0')}-01`;
+// Period an observation date stands for, in that source's own terms.
+function periodText(id, date) {
+  if (!date) return '–';
+  const raw = (window.MACRO_SNAPSHOT && window.MACRO_SNAPSHOT.sources[id]) || {};
+  const row = (raw.observations || []).find(r => r[0] === date);
+  const f = raw.fields || [];
+  if (f.includes('ref_month') && row) return `${fmtMonth(refMonthIso(row[f.indexOf('ref_month')]))} data, ${f.includes('released') && row[f.indexOf('released')] !== 1 ? 'scheduled' : 'released'} ${fmtDay(date)}`;
+  if (id === 'RBI:MPC_DECISIONS') return `decision of ${fmtDay(date)}`;
+  if (id === 'RBI:POLICY_RATES') return `reading of ${fmtDay(date)}`;
+  const fr = raw.frequency || '';
+  return /Annual/.test(fr) ? date.slice(0, 4) : /Monthly/.test(fr) ? fmtMonth(date) : /Quarterly/.test(fr) ? qLabelOf(date) : fmtDay(date);
+}
+// One status per source for this refresh: new period added / prior value revised /
+// checked, no change / refresh failed (saved data shown) / still checking / not checked.
+function changeInfo(id) {
+  const raw = window.MACRO_SNAPSHOT.sources[id], x = entryState(id), res = RUN.results[id], c = RUN.changes[id];
+  const newest = x.st ? periodText(id, x.st.last[0]) : 'no data';
+  const err = (res && res.error && res.error.detail) || (raw.last_error && raw.last_error.detail) || 'error';
+  const hosted = RUN.mode === 'hosted', browserFx = id === 'ECB:FX' && !!fxDirectRows();
+  const checked = browserFx ? `checked by browser ${fmtIST(RUN.fxDirectAt)}`
+    : hosted ? `scheduled check ${fmtIST(raw.last_attempt_at)}` : `checked ${fmtIST(raw.last_attempt_at)}`;
+  if (!browserFx && (RUN.mode === 'file' || RUN.mode === 'http-no-server' || RUN.mode === 'unknown'))
+    return { kind: 'none', label: 'not checked', detail: `${RUN.mode === 'file' ? 'opened as a file' : 'no dashboard server'} · saved data to ${newest}` };
+  if (browserFx ? RUN.fxDirectFailed : RUN.mode === 'server' && !RUN.ok)
+    return { kind: 'fail', label: 'refresh failed, showing saved data', detail: `${escHtml(browserFx ? 'browser re-check failed' : RUN.error || 'refresh failed')} · newest ${newest}` };
+  if (res && res.action === 'pending')
+    return { kind: 'wait', label: 'still checking, showing saved data', detail: `slow provider · newest ${newest}` };
+  if (!browserFx && ((res && res.action === 'failed') || (raw.status && raw.status !== 'ok')))
+    return { kind: 'fail', label: 'refresh failed, showing saved data', detail: `${escHtml(err)} · newest ${newest} · saved ${fmtIST(raw.last_success_at)}` };
+  if (c && c.added)
+    return { kind: 'new', label: 'new period added', detail: `${periodText(id, c.newest)}${c.revised ? ` · ${c.revised} prior value${c.revised > 1 ? 's' : ''} revised` : ''} · ${checked}` };
+  if (c && c.revised)
+    return { kind: 'rev', label: 'prior value revised', detail: `${c.revisedDates.slice(-3).map(d => periodText(id, d)).join(', ')}${c.revised > 3 ? ` and ${c.revised - 3} more` : ''} · newest still ${newest} · ${checked}` };
+  return { kind: 'none', label: hosted ? 'no change on this page' : 'checked, no change',
+           detail: `newest ${newest} · ${checked}${res && res.action === 'reused' ? ' (reused, within its recheck window)' : ''}` };
+}
+const CHG_CLASS = { new: 'chg-new', rev: 'chg-rev', none: 'chg-none', fail: 'chg-fail', wait: 'chg-wait' };
+// Monthly CPI can run ahead of the quarterly chart, which needs all three months of a quarter.
+function cpiChartCoverage(data) {
+  const cm = liveMeta.cpiMonthly || [];
+  const ci = lastNonNull(data.cpi.map((v, i) => pointSrc.cpi[i] && pointSrc.cpi[i].startsWith('MoSPI') ? v : null));
+  if (!cm.length || ci < 0) return '';
+  const lastM = cm[cm.length - 1].date, q = qLabelOf(lastM), qIdx = QUARTERS.indexOf(q);
+  if (qIdx >= 0 && qIdx <= ci) return '';
+  const qEndMonth = `${lastM.slice(0, 5)}${String(Math.ceil(+lastM.slice(5, 7) / 3) * 3).padStart(2, '0')}-01`;
+  return `chart and quarterly table cover through ${QUARTERS[ci]}; ${q} appears with the ${fmtMonth(qEndMonth)} print`;
+}
+function renderRefreshSummary() {
+  const el = document.getElementById('refreshSummary'), root = window.MACRO_SNAPSHOT && window.MACRO_SNAPSHOT.sources;
+  if (!el) return;
+  if (!root || !RUN.refreshedAt || RUN.mode === 'http-no-server' || (RUN.mode === 'file' && !RUN.fxDirect)) { el.hidden = true; return; }
+  const by = { new: [], rev: [], fail: [], wait: [], none: [] };
+  for (const id of Object.keys(root)) {
+    if (RUN.mode === 'file' && id !== 'ECB:FX') continue;      // only the browser's own check to report
+    const ci = changeInfo(id); (by[ci.kind] || by.none).push({ id, ci });
+  }
+  const head = RUN.mode === 'hosted' ? `Published data re-read ${fmtIST(RUN.refreshedAt)} (scheduled check ${fmtIST(RUN.at)})`
+    : RUN.mode === 'file' ? `Saved data (opened as a file) · ECB rates checked by browser ${fmtIST(RUN.fxDirectAt)}`
+    : RUN.ok ? `Refresh ${fmtIST(RUN.at)}` : `Refresh failed ${fmtIST(RUN.refreshedAt)}`;
+  const chip = (kind, text) => `<span class="chg ${CHG_CLASS[kind]}">${text}</span>`;
+  const parts = [];
+  if (by.new.length) parts.push(chip('new', 'New period') + ' ' + by.new.map(({ id }) => {
+    const c = RUN.changes[id], note = id === 'MOSPI:CPI_2024' && liveMeta.cpiCoverage ? ` (${liveMeta.cpiCoverage})` : '';
+    return `${escHtml(srcLabel(id))} → ${escHtml(periodText(id, c.newest))}${note}`; }).join('; '));
+  if (by.rev.length) parts.push(chip('rev', 'Revised') + ' ' + by.rev.map(({ id }) => `${escHtml(srcLabel(id))} (${RUN.changes[id].revised} point${RUN.changes[id].revised > 1 ? 's' : ''})`).join('; '));
+  if (by.fail.length) parts.push(chip('fail', 'Failed, saved data shown') + ' ' + by.fail.map(({ id }) => escHtml(srcLabel(id))).join(', '));
+  if (by.wait.length) parts.push(chip('wait', 'Still checking') + ' ' + by.wait.map(({ id }) => escHtml(srcLabel(id))).join(', '));
+  if (by.none.length) parts.push(chip('none', RUN.mode === 'hosted' ? 'No change' : 'Checked, no change') + ` ${by.none.length} source${by.none.length > 1 ? 's' : ''}`);
+  el.innerHTML = `<strong>${escHtml(head)}</strong> · ${parts.join(' · ') || 'nothing to report'}`;
+  el.hidden = false;
 }
 
 function stateCounts(vals) {
@@ -2870,18 +3285,28 @@ function updateTimestamp() {
 // ─── STAT CARDS ───────────────────────────────────────────────────────────────
 const lastNonNull = arr => { for (let i = arr.length - 1; i >= 0; i--) if (arr[i] != null) return i; return -1; };
 function updateStatCards(data) {
-  // Repo — card: RBI current published level; chart: manual quarter-end history
-  const rbi = snapEntry('RBI:POLICY_RATES');
+  // Repo — card: newest RBI information (current-rates reading, or an MPC decision announced
+  // after the last reading); chart: verified quarter-end levels (repoQuarterLevels)
+  const rbi = snapEntry('RBI:POLICY_RATES'), mpc = snapEntry('RBI:MPC_DECISIONS');
   const ri = lastNonNull(data.repo);
-  if (rbi) {
+  const dec = mpc ? mpc.last : null;
+  const decTxt = dec ? `MPC decision ${fmtDay(dec[0])}: ${dec[4] === 0 ? 'held at' : `${dec[4] > 0 ? '+' : '−'}${Math.abs(dec[4])} bps to`} ${dec[1].toFixed(2)}% (effective date not stated)` : '';
+  const refTxt = ri >= 0 ? `vs ${QUARTERS[ri]} qtr-end (${pointSrc.repo[ri].startsWith('MPC') ? 'MPC decision level' : 'last verified MPC level'})` : '';
+  if (dec && (!rbi || dec[0] > rbi.last[0])) {             // decision newer than the last current-rates reading
+    document.getElementById('repoLatest').textContent = dec[1].toFixed(2) + '%';
+    document.getElementById('repoSub').textContent = `${decTxt} · SDF ${dec[2].toFixed(2)} / MSF ${dec[3].toFixed(2)}` +
+      (rbi ? ` · RBI 'Current Rates' last read ${fmtDay(rbi.last[0])} at ${rbi.last[1].toFixed(2)}%` : '') + ' · ' + provText('RBI:MPC_DECISIONS');
+    if (ri >= 0) setChange('repoChange', dec[1] - data.repo[ri], 'upBad', refTxt, '%', 2);
+  } else if (rbi) {
     const [d, repo, sdf, msf] = rbi.last;
     let since = d;
     for (let k = rbi.obs.length - 1; k >= 0 && rbi.obs[k][1] === repo; k--) since = rbi.obs[k][0];
     document.getElementById('repoLatest').textContent = repo.toFixed(2) + '%';
     document.getElementById('repoSub').textContent =
       `RBI 'Current Rates' (SDF ${sdf.toFixed(2)} / MSF ${msf.toFixed(2)}) · read ${fmtDay(d)}` +
-      (since < d ? `, unchanged since ${fmtDay(since)}` : '') + ' · effective date not published there · ' + provText('RBI:POLICY_RATES');
-    if (ri >= 0) setChange('repoChange', repo - data.repo[ri], 'upBad', `vs ${QUARTERS[ri]} qtr-end (last verified MPC level)`, '%', 2);
+      (since < d ? `, unchanged since ${fmtDay(since)}` : '') + (decTxt ? ` · last ${decTxt}` : ' · effective date not published there') +
+      ' · ' + provText('RBI:POLICY_RATES');
+    if (ri >= 0) setChange('repoChange', repo - data.repo[ri], 'upBad', refTxt, '%', 2);
   } else if (ri >= 0) {
     document.getElementById('repoLatest').textContent = data.repo[ri].toFixed(2) + '%';
     document.getElementById('repoSub').textContent = `${QUARTERS[ri]} quarter-end · baseline, MPC verified ${DATA_VINTAGE} · current rate not retrieved`;
@@ -2892,11 +3317,13 @@ function updateStatCards(data) {
   // CPI — card: latest MONTHLY YoY; sub: latest complete-quarter average
   const ci = lastNonNull(data.cpi);
   const cm = (liveMeta.cpiMonthly || []);
+  liveMeta.cpiCoverage = cpiChartCoverage(data);
   if (cm.length && sourceStatus.cpi !== 'baseline') {
     const last = cm[cm.length - 1], prev = cm[cm.length - 2];
     document.getElementById('cpiLatest').textContent = last.v.toFixed(2) + '%';
     document.getElementById('cpiSub').textContent =
-      `${fmtMonth(last.date)} · monthly YoY · ${last.src}, All-India Combined · ${QUARTERS[ci]} avg ${data.cpi[ci].toFixed(2)}% · ${provText('MOSPI:CPI_2024')}`;
+      `${fmtMonth(last.date)} · monthly YoY · ${last.src}, All-India Combined · ${QUARTERS[ci]} avg ${data.cpi[ci].toFixed(2)}%` +
+      (liveMeta.cpiCoverage ? ` · ${liveMeta.cpiCoverage}` : '') + ` · ${provText('MOSPI:CPI_2024')}`;
     if (prev) setChange('cpiChange', last.v - prev.v, 'upBad', `vs ${fmtMonth(prev.date)}`, '%', 2);
   } else if (ci >= 0) {
     document.getElementById('cpiLatest').textContent = data.cpi[ci].toFixed(2) + '%';
@@ -2927,7 +3354,7 @@ function updateStatCards(data) {
   if (liveMeta.inrSpot !== null) {
     document.getElementById('inrLatest').textContent = '₹' + liveMeta.inrSpot.toFixed(2);
     document.getElementById('inrSub').textContent = `ECB reference rate, ${fmtDay(liveMeta.inrSpotDate)} (≈16:00 CET) · not a live quote · ` +
-      (RUN.fxDirect ? 'fetched by browser this load' : provText('ECB:FX'));
+      (fxDirectRows() ? fxDirectText() : provText('ECB:FX'));
     const qe = QUARTER_ENDS.findLastIndex ? QUARTER_ENDS.findLastIndex(d => d < liveMeta.inrSpotDate) : -1;
     if (qe >= 0 && data.usdinr[qe] != null) setChange('inrChange', liveMeta.inrSpot - data.usdinr[qe], 'upBad', `vs ${QUARTERS[qe]} qtr-end`, '₹', 2);
   } else if (ii >= 0) {
@@ -2977,9 +3404,12 @@ function setDot(elId, status) {
 // ─── FOOTER SOURCE BADGES ─────────────────────────────────────────────────────
 function updateSourceBadges() {
   const st = sourceStatus;
+  const repoChart = snapEntry('RBI:MPC_DECISIONS')
+    ? `chart: ${liveMeta.repoFromDecisions} quarter-end${liveMeta.repoFromDecisions === 1 ? '' : 's'} from dated MPC decisions (${provText('RBI:MPC_DECISIONS')}), earlier quarters manual (verified ${DATA_VINTAGE})`
+    : `chart: manual quarter-end levels verified ${DATA_VINTAGE} (MPC decisions not retrieved)`;
   setSrcStatus('repoSrcStatus', st.repo, st.repo === 'baseline'
-    ? `◆ Card: baseline (current rate not retrieved) · chart: manual quarter-end levels verified ${DATA_VINTAGE}`
-    : `${PROV[st.repo].label} · card: RBI current rate · ${provText('RBI:POLICY_RATES')} · chart: manual, verified ${DATA_VINTAGE}`);
+    ? `◆ Card: baseline (current rate not retrieved) · ${repoChart}`
+    : `${PROV[st.repo].label} · card: RBI current rate · ${provText('RBI:POLICY_RATES')} · ${repoChart}`);
   const xc = (key) => {
     const c = crossCheck[key];
     if (!c) return ' · World Bank cross-check unavailable';
@@ -2994,7 +3424,7 @@ function updateSourceBadges() {
     : `${PROV[st.gdp].label} · ${liveMeta.gdpQuartersOfficial}/${QUARTERS.length} quarters official · ${provText('MOSPI:GDP_2022_23')}${xc('gdp')}`);
   setSrcStatus('inrSrcStatus', st.usdinr, st.usdinr === 'baseline'
     ? '◆ Baseline only — no ECB reference rates saved or fetched'
-    : `${PROV[st.usdinr].label} · ECB reference to ${liveMeta.inrSpotDate} · ` + (RUN.fxDirect ? 'fetched by browser this load' : provText('ECB:FX')));
+    : `${PROV[st.usdinr].label} · ECB reference to ${liveMeta.inrSpotDate} · ` + (fxDirectRows() ? fxDirectText() : provText('ECB:FX')));
   setSrcStatus('brentSrcStatus', st.brent, st.brent === 'baseline'
     ? '◆ Baseline (Pink Sheet Apr-26, verified through Q1 2026) · no FRED data saved'
     : `${PROV[st.brent].label} · ${liveMeta.brentQuartersLive}/${QUARTERS.length} quarters from FRED MCOILBRENTEU · latest ${liveMeta.brentLatestLabel} · ${provText('FRED:MCOILBRENTEU')}`);
@@ -3009,34 +3439,29 @@ function setSrcStatus(elId, status, text) {
 // ─── SOURCE & REFRESH STATUS TABLE ────────────────────────────────────────────
 function renderStatusTable() {
   const root = window.MACRO_SNAPSHOT && window.MACRO_SNAPSHOT.sources;
-  const order = ['RBI', 'MOSPI', 'ECB', 'FRED', 'WB'];
+  const order = ['RBI', 'MOSPI', 'ECB', 'FRED', 'DOL', 'BEA', 'WB'];
   const ids = root ? Object.keys(root).sort((a, b) => (order.indexOf(a.split(':')[0]) - order.indexOf(b.split(':')[0])) || a.localeCompare(b)) : [];
   const rows = ids.map(id => {
-    const raw = root[id], x = entryState(id), res = RUN.results[id];
+    const raw = root[id], x = entryState(id);
     const obs = x.st ? x.st.last[0] : null;
-    const obsTxt = !obs ? '–' : /Annual/.test(raw.frequency || '') ? obs.slice(0, 4) : /Monthly/.test(raw.frequency || '') ? fmtMonth(obs)
-                 : /Quarterly/.test(raw.frequency || '') ? `${qLabelOf(obs)} (from ${fmtDay(obs)})` : fmtDay(obs);
-    const thisLoad = RUN.mode === 'hosted' ? `checked by scheduled job (attempt ${fmtIST(raw.last_attempt_at)})`
-      : RUN.mode !== 'server' ? `not checked (${RUN.mode === 'file' ? 'opened as file' : 'no server'})`
-      : !res ? '–'
-      : res.action === 'checked' ? `fetched now · ${res.new_obs ? res.new_obs + ' new obs' : 'no newer observation'}${res.revised ? ' · ' + res.revised + ' revised' : ''}`
-      : res.action === 'reused' ? `reused · ${res.reason}`
-      : res.action === 'pending' ? `still checking · ${res.reason}`
-      : `<span class="err">failed: ${escHtml(res.error.detail)}${res.kept_previous ? ' (saved data kept)' : ''}</span>`;
-    const lastErr = raw.last_error ? `<div class="err">last error: ${escHtml(raw.last_error.detail)}</div>` : '';
+    const obsTxt = !obs ? '–' : /Quarterly/.test(raw.frequency || '') ? `${qLabelOf(obs)} (from ${fmtDay(obs)})` : periodText(id, obs);
+    const next = id === 'BEA:PCE_RELEASES' && x.st ? x.st.obs.find(r => r[2] === 0 && r[0] >= isoToday()) : null;
+    const ci = changeInfo(id);
+    const thisLoad = `<span class="chg ${CHG_CLASS[ci.kind]}">${ci.label}</span><div class="muted">${ci.detail}</div>`;
+    const lastErr = raw.last_error && ci.kind !== 'fail' ? `<div class="err">last error: ${escHtml(raw.last_error.detail)}</div>` : '';
     return `<tr><td><a href="${escHtml(raw.source_url || '#')}" target="_blank" rel="noopener">${escHtml(id)}</a><div class="muted">${escHtml(raw.provider || '')} · ${escHtml(raw.title || '')}</div></td>
-      <td>${obsTxt}${x.overdue ? `<div class="err">newer release overdue since ${fmtDay(x.overdueAfter)}</div>` : x.overdueAfter ? `<div class="muted">next expected by ${fmtDay(x.overdueAfter)}</div>` : ''}</td>
+      <td>${obsTxt}${next ? `<div class="muted">next: ${fmtMonth(refMonthIso(next[1]))} data on ${fmtDay(next[0])}</div>` : ''}${x.overdue ? `<div class="err">newer release overdue since ${fmtDay(x.overdueAfter)}</div>` : x.overdueAfter ? `<div class="muted">next expected by ${fmtDay(x.overdueAfter)}</div>` : ''}</td>
       <td>${fmtIST(raw.last_success_at)}<div class="muted">attempt ${fmtIST(raw.last_attempt_at)}</div><div class="muted">newest obs arrived ${fmtIST(raw.last_new_obs_at)}</div></td>
       <td>${thisLoad}${lastErr}</td>
       <td>${escHtml(raw.units || '')}<div class="muted">${escHtml(raw.transform || '')}</div></td>
       <td><span class="source-status ${PROV[x.state].src}">${PROV[x.state].label}</span></td></tr>`;
   });
   const lastRel = US_RELEASES.map(r => r.date).sort().pop();
-  rows.push(`<tr><td>Repo quarter-end history<div class="muted">FALLBACK.repo (MPC decisions)</div></td><td>${QUARTERS[lastNonNull(padTo(FALLBACK.repo, QUARTERS.length))]}</td><td>verified ${DATA_VINTAGE}</td><td>maintained by hand</td><td>Percent<div class="muted">later quarters left blank until decisions are verified</div></td><td><span class="source-status manual-src">MANUAL</span></td></tr>`);
-  rows.push(`<tr><td>US consensus &amp; surprises<div class="muted">US_RELEASES / US_UPCOMING</div></td><td>last entry ${lastRel || '–'}</td><td>verified ${US_VINTAGE}</td><td>maintained by hand</td><td>pp / K jobs<div class="muted">surprise = actual − consensus; excluded from scores when it does not cover the latest print</div></td><td><span class="source-status manual-src">MANUAL</span></td></tr>`);
+  rows.push(`<tr><td>Repo quarter-end history before Apr 2026<div class="muted">FALLBACK.repo (verified MPC levels)</div></td><td>${QUARTERS[lastNonNull(padTo(FALLBACK.repo, QUARTERS.length))]}</td><td>verified ${DATA_VINTAGE}</td><td>maintained by hand (later quarters come from RBI:MPC_DECISIONS)</td><td>Percent<div class="muted">a later quarter stays Unavailable until its level is confirmed</div></td><td><span class="source-status manual-src">MANUAL</span></td></tr>`);
+  rows.push(`<tr><td>US consensus &amp; surprises<div class="muted">US_RELEASES / US_UPCOMING (and BLS upcoming dates)</div></td><td>last entry ${lastRel || '–'}</td><td>verified ${US_VINTAGE}</td><td>maintained by hand; release dates and actuals are automated</td><td>pp / K jobs<div class="muted">surprise = actual − consensus; a release without consensus shows "Consensus unavailable" and is excluded from scores</div></td><td><span class="source-status manual-src">MANUAL</span></td></tr>`);
   rows.push(`<tr><td>ForexFactory calendar<div class="muted">consensus feed</div></td><td>–</td><td>–</td><td>not automated: refuses automated clients (403) and rate-limits; not bypassed</td><td>–</td><td><span class="source-status unavail-src">UNAVAILABLE</span></td></tr>`);
   document.getElementById('statusTable').innerHTML =
-    '<thead><tr><th>Source</th><th>Newest observation</th><th>Last success</th><th>This page load</th><th>Units &amp; transform</th><th>State</th></tr></thead><tbody>' + rows.join('') + '</tbody>';
+    '<thead><tr><th>Source</th><th>Newest observation</th><th>Last success</th><th>This refresh</th><th>Units &amp; transform</th><th>State</th></tr></thead><tbody>' + rows.join('') + '</tbody>';
   const mode = { server: RUN.ok ? `checked ${fmtIST(RUN.at)}${RUN.forced ? ' (manual refresh)' : ''} in ${RUN.durationMs} ms` : 'server refresh failed',
                  file: 'opened as a file: saved data, no checks', 'http-no-server': 'no dashboard server: saved data, no checks',
                  hosted: RUN.ok ? `hosted: data checked by scheduled job at ${fmtIST(RUN.at)}` : 'hosted: no published data' }[RUN.mode] || '';
@@ -3088,6 +3513,13 @@ function initMacroGuide() {
 
 // ─── INIT ─────────────────────────────────────────────────────────────────────
 initMacroGuide();
+if (typeof ResizeObserver === 'function') {
+  const header = document.querySelector('.header');
+  const scores = document.getElementById('usScores');
+  new ResizeObserver(() => {
+    scores.style.setProperty('--header-height', header.offsetHeight + 'px');
+  }).observe(header);
+}
 loadAllData();
 </script>
 </body>

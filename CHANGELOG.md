@@ -8,7 +8,26 @@ reconstructed here.
 
 ## [Unreleased]
 
+- Fixed monthly USD/INR and Brent tooltips so both readings refer to the displayed month. Added the estimated month-over-month change in Brent priced in rupees.
+- Moved the quarterly date range to the domestic chart and added a header shortcut to asset scores. A keyboard-accessible table gives exact quarterly readings, and chart canvases stay within their containers when the viewport narrows.
 - Mobile publication is now part of every release. A version change pushed to `main` triggers GitHub Pages immediately. Release verification includes the public dashboard at phone width and its HTML checksum.
+- Fixed Refresh Data not updating every view. Four problems were found and fixed:
+  - Rollback: a late or older response, such as a slow-source poll answered after a newer refresh or an old cached copy of the published file, could replace newer data on the page. All incoming data now passes one accept step after the sequence check. That step keeps whichever copy of each source was checked later.
+  - Repo chart: the chart and quarterly table were frozen at the hand-maintained history, so Q2 and Q3 2026 showed as unavailable while the card read 6.00%.
+  - US timeline: the timeline, surprise panels, Impact Tracker and score surprise inputs read only the manual release log, which ends 10 Jun 2026.
+  - FX: browser-fetched FX rates were discarded on every refresh.
+- Added dated RBI MPC decisions (`RBI:MPC_DECISIONS`, from the Monetary Policy Statements page). Each quarter-end repo level now comes from the last decision before it, counted only when it is certain: a hold, a stated immediate effect, or an RBI current-rates reading that confirms the new level by quarter-end. Otherwise the quarter shows Unavailable, with the reason in the table cell's tooltip. The repo card also shows the latest decision, and it shows a newly announced decision before the current-rates page catches up.
+- Added US release records:
+  - CPI and Employment Situation release dates and reference months from the BLS copies on dol.gov (`DOL:CPI_RELEASE`, `DOL:EMPSIT_RELEASE`).
+  - The Core PCE schedule, past and upcoming, from BEA (`BEA:PCE_RELEASES`).
+  - The pipeline records each release's actual value once, as first published, and later revisions never change it.
+  
+  New releases now appear in the timeline and surprise panels without any manual edit, marked "Consensus unavailable" and left out of surprise-based scores. A manual consensus entry for the same indicator and month merges into the same event.
+- After every refresh, a status line and a "This refresh" column in the status table show, for each source: new period added, prior value revised, checked with no change, still checking, or refresh failed with saved data shown. Each entry includes the newest period and the check time. The CPI card says which quarter the chart covers when the monthly print is ahead of it.
+- Tests:
+  - `tests/test_release_sources.py`: parser and pipeline fixtures.
+  - `tests/test_page_rules.py`: the page's pure rules, run in Node.
+  - `tests/test_refresh_flow.py`: headless Edge or Chrome tests of the full refresh flow, with before and after fixtures, in local, hosted and `file://` modes, including a run through the real `server.py` and pipeline.
 
 ## [1.2.0] - 2026-11-18
 
